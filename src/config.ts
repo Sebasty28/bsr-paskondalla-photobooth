@@ -29,8 +29,12 @@ export const SLOT_COUNT = FRAME.slots.length
 export const TIMING = {
   /** 3…2…1 before each photo. */
   countdownSeconds: 3,
-  /** Pause after a photo before the next countdown starts. */
+  /** How long each new photo stays in the close-up before moving to the next window. */
+  showShotMs: 900,
+  /** Pause after gliding to the next window, before its countdown starts. */
   betweenShotsMs: 1000,
+  /** Zoom / pan animation between the close-up and the whole strip. */
+  zoomMs: 550,
 }
 
 export const OUTPUT = {

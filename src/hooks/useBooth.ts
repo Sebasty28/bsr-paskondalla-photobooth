@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FRAME, OUTPUT, SLOT_COUNT, TIMING } from '../config'
 import { canShareFile, inAppBrowser, isIOS } from '../lib/device'
-import { composeStrip, cropToSlot, fileToSlotPhoto } from '../lib/image'
+import { CENTER, composeStrip, cropToSlot, fileToGalleryPhoto, type Pos } from '../lib/image'
 import { BLOCKING_ERRORS, useCamera, type CameraError } from './useCamera'
 
-export type Photo = { url: string; blob: Blob }
+/**
+ * `pos` is set for gallery photos: they keep the whole picture and can be dragged
+ * to choose which part fills the window. Camera shots are already cropped (null).
+ */
+export type Photo = { url: string; pos: Pos | null }
 
 /**
  * idle     – camera off (empty, partly filled, or finished strip)
@@ -74,12 +78,15 @@ export function useBooth() {
   const [count, setCount] = useState<number | null>(null)
   const [shot, setShot] = useState<{ index: number; total: number } | null>(null)
   const [flash, setFlash] = useState<{ slot: number; key: number } | null>(null)
+  /** True for a moment after each shot, so the new photo shows instead of the live camera. */
+  const [review, setReview] = useState(false)
   const [strip, setStrip] = useState<Strip | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pickTargetRef = useRef<number | null>(null)
+  const dragTipShownRef = useRef(false)
 
   const filled = photos.filter(Boolean).length
   const complete = filled === SLOT_COUNT
@@ -88,10 +95,10 @@ export function useBooth() {
   const emptySlots = () =>
     photosRef.current.flatMap((p, i) => (p ? [] : [i]))
 
-  const setPhoto = useCallback((slot: number, blob: Blob) => {
+  const setPhoto = useCallback((slot: number, blob: Blob, pos: Pos | null) => {
     const next = [...photosRef.current]
     const old = next[slot]
-    next[slot] = { blob, url: URL.createObjectURL(blob) }
+    next[slot] = { url: URL.createObjectURL(blob), pos }
     photosRef.current = next
     setPhotos(next)
     if (old) revokeLater(old.url)
@@ -104,7 +111,7 @@ export function useBooth() {
     setStrip(null)
     if (!photos.every(Boolean)) return
     let cancelled = false
-    composeStrip(photos.map((p) => p!.url))
+    composeStrip(photos.map((p) => ({ url: p!.url, pos: p!.pos })))
       .then((blob) => {
         if (cancelled) return
         const file = new File([blob], OUTPUT.filename, { type: 'image/jpeg', lastModified: Date.now() })
@@ -127,6 +134,7 @@ export function useBooth() {
 
   // ── Camera run ────────────────────────────────────────────────────────────
   const resetRun = useCallback(() => {
+    setReview(false)
     setCount(null)
     setShot(null)
     setActiveSlot(null)
@@ -153,6 +161,8 @@ export function useBooth() {
           const slot = slots[k]
           setActiveSlot(slot)
           setShot({ index: k + 1, total: slots.length })
+          setReview(false)
+          // The close-up glides to this window; let it settle before counting down.
           if (k > 0) await wait(TIMING.betweenShotsMs, signal)
 
           for (let n = TIMING.countdownSeconds; n > 0; n--) {
@@ -165,8 +175,10 @@ export function useBooth() {
           if (!video) throw new Error('Camera is not ready')
           const blob = await cropToSlot(video, FRAME.slots[slot], mirroredRef.current)
           if (signal.aborted) return
-          setPhoto(slot, blob)
+          setPhoto(slot, blob, null)
           setFlash({ slot, key: performance.now() })
+          setReview(true)
+          await wait(TIMING.showShotMs, signal)
         }
       } catch (err) {
         if (!isAbort(err)) {
@@ -201,17 +213,33 @@ export function useBooth() {
       const target = pickTargetRef.current
       const slots = target !== null ? [target] : emptySlots()
       const picked = Array.from(files).slice(0, slots.length)
+      let failed = false
       for (const [k, file] of picked.entries()) {
         try {
-          setPhoto(slots[k], await fileToSlotPhoto(file, FRAME.slots[slots[k]]))
+          setPhoto(slots[k], await fileToGalleryPhoto(file, FRAME.slots[slots[k]]), CENTER)
         } catch (err) {
           console.error(err)
+          failed = true
           setNotice({ tone: 'error', text: `Couldn't open “${file.name}”. Try a different photo.` })
         }
+      }
+      if (!failed && !dragTipShownRef.current) {
+        dragTipShownRef.current = true
+        setNotice({ tone: 'info', text: 'Tip: drag a gallery photo to choose which part shows in the frame.' })
       }
     },
     [setPhoto],
   )
+
+  /** Saves where a dragged gallery photo now sits in its window (rebuilds the strip). */
+  const reframe = useCallback((slot: number, pos: Pos) => {
+    const photo = photosRef.current[slot]
+    if (!photo?.pos) return
+    const next = [...photosRef.current]
+    next[slot] = { ...photo, pos }
+    photosRef.current = next
+    setPhotos(next)
+  }, [])
 
   // ── Actions ───────────────────────────────────────────────────────────────
   /** Starts the camera; on failure shows why. `slot` = what it was opened for. */
@@ -335,6 +363,7 @@ export function useBooth() {
     count,
     shot,
     flash,
+    review,
     strip,
     notice,
     cameraBlocked,
@@ -349,6 +378,7 @@ export function useBooth() {
     startOver,
     choosePhoto,
     onFilesPicked,
+    reframe,
     download,
     share,
   }

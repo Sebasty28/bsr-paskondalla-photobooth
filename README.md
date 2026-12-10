@@ -1,6 +1,6 @@
 # Paskondalla Photobooth
 
-A one-page photobooth for phones, Android tablets and iPad. It takes three photos with a 3…2…1 countdown inside the Paskondalla frame. You can retake any single photo, then download the photostrip or share it to Instagram, Facebook, TikTok, X and other apps.
+A one-page photobooth for phones, Android tablets and iPad. It takes three photos with a 3…2…1 countdown inside the Paskondalla frame. While the camera is on, the view zooms into each window in turn (1, 2, 3), then zooms out to show the finished strip. You can retake any single photo, then download the photostrip or share it to Instagram, Facebook, TikTok, X and other apps.
 
 It's a static site (React + Vite + TypeScript + Tailwind) with no server and no accounts. Photos never leave the device.
 
@@ -72,7 +72,8 @@ The site **must be served over HTTPS**, or the camera won't open. All of those h
   - Download saves to the *Files* app.
   - To put the strip in *Photos*, tap **Share → Save Image**, or long-press the finished strip.
 - **Opened from Instagram / Facebook / TikTok?** Those in-app browsers often block the camera and downloads. The page shows a banner telling people to open it in Safari or Chrome; on Android there's a one-tap link.
-- If the camera is blocked or missing, people can fill the strip with **Choose from gallery** instead.
+- If the camera is blocked or missing, people can fill the strip with **Choose from gallery** instead. Gallery photos can be **dragged inside their window** to choose which part shows; the finished strip uses that framing.
+- Buttons in the bottom row stay on the left, because hosts like Netlify may float a "Powered by" badge over the bottom-right corner.
 
 ## Project map
 

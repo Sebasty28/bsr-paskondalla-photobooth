@@ -4,15 +4,24 @@ import { InAppBanner } from './components/InAppBanner'
 import { PhotoStrip } from './components/PhotoStrip'
 import { ROTATE_HINT_QUERY, RotateHint } from './components/RotateHint'
 import { Toast } from './components/Toast'
-import { CARD_PADDING_RATIO, FRAME } from './config'
+import { TIMING } from './config'
 import { useBooth } from './hooks/useBooth'
-import { useFitSize } from './hooks/useFitSize'
+import { useStripLayout } from './hooks/useStripLayout'
 import { loadFrame } from './lib/image'
+
+const reducedMotion =
+  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export default function App() {
   const booth = useBooth()
-  const [stripAreaRef, size] = useFitSize(FRAME.width / FRAME.height, CARD_PADDING_RATIO)
+  // Close-up on the active window whenever the camera is on (waiting for Start, or shooting).
+  const layout = useStripLayout(booth.phase === 'idle' ? null : booth.activeSlot)
   const { cancel } = booth
+
+  const zoomTransition = (...props: string[]) =>
+    layout.animate && !reducedMotion
+      ? props.map((p) => `${p} ${TIMING.zoomMs}ms cubic-bezier(0.22, 1, 0.36, 1)`).join(', ')
+      : 'none'
 
   // Warm up the frame artwork so the final strip is ready the moment photo 3 lands.
   useEffect(() => {
@@ -34,26 +43,45 @@ export default function App() {
       <main className="flex min-h-0 flex-1 flex-col gap-3 tab:flex-row tab:gap-10">
         <h1 className="sr-only">Paskondalla Photobooth</h1>
 
-        {/* The strip fills whatever space is left and never overflows it. */}
-        <div ref={stripAreaRef} className="relative min-h-0 min-w-0 flex-1">
+        {/*
+          The strip fills whatever space is left and never overflows it.
+          While the camera is on it zooms into the window being shot; otherwise it shows all three.
+        */}
+        <div ref={layout.ref} className="relative min-h-0 min-w-0 flex-1">
           <div className="absolute inset-0 flex items-center justify-center tab:justify-end">
-            <div
+            <section
+              aria-label="Photostrip preview"
               className="bg-white shadow-[0_14px_40px_-8px_rgb(90_20_35/0.35)]"
-              style={{ padding: size.padding, borderRadius: size.padding * 1.3 }}
+              style={{
+                width: layout.cardWidth,
+                height: layout.cardHeight,
+                padding: layout.padding,
+                borderRadius: layout.cardRadius,
+                transition: zoomTransition('width', 'height'),
+              }}
             >
-              <PhotoStrip
-                width={size.width}
-                height={size.height}
-                photos={booth.photos}
-                videoRef={booth.camera.videoRef}
-                activeSlot={booth.activeSlot}
-                cameraStatus={booth.camera.status}
-                mirrored={booth.camera.mirrored}
-                count={booth.count}
-                flash={booth.flash}
-                finalUrl={booth.phase === 'idle' && booth.strip ? booth.strip.url : null}
-              />
-            </div>
+              <div className="relative isolate h-full w-full overflow-hidden" style={{ borderRadius: layout.clipRadius }}>
+                <div
+                  className="absolute top-0 left-0 origin-top-left"
+                  style={{ transform: layout.transform, transition: zoomTransition('transform') }}
+                >
+                  <PhotoStrip
+                    width={layout.baseWidth}
+                    height={layout.baseHeight}
+                    photos={booth.photos}
+                    videoRef={booth.camera.videoRef}
+                    activeSlot={booth.activeSlot}
+                    cameraStatus={booth.camera.status}
+                    mirrored={booth.camera.mirrored}
+                    count={booth.count}
+                    flash={booth.flash}
+                    review={booth.review}
+                    finalUrl={booth.phase === 'idle' && booth.strip ? booth.strip.url : null}
+                    onReframe={booth.phase === 'idle' ? booth.reframe : undefined}
+                  />
+                </div>
+              </div>
+            </section>
           </div>
         </div>
 

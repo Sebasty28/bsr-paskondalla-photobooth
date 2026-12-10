@@ -75,8 +75,8 @@ function StartOver({ onConfirm }: { onConfirm: () => void }) {
   return (
     <button
       type="button"
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-semibold tab:text-sm ${
-        armed ? 'bg-booth-ink text-white' : 'text-booth-ink underline-offset-2 active:underline'
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border-2 border-booth-ink px-2.5 py-0.5 text-[13px] font-semibold transition-colors tab:text-sm ${
+        armed ? 'bg-booth-ink text-white' : 'bg-white text-booth-ink active:bg-booth-lilac'
       }`}
       onClick={() => {
         if (!armed) return setArmed(true)
@@ -84,29 +84,33 @@ function StartOver({ onConfirm }: { onConfirm: () => void }) {
         onConfirm()
       }}
     >
-      <RotateCcw className="size-4" />
-      {armed ? 'Tap again to clear' : 'Start over'}
+      <RotateCcw className="size-3.5" />
+      {armed ? 'Tap to clear' : 'Start over'}
     </button>
   )
 }
 
 export function Controls({ booth }: { booth: Booth }) {
-  const { phase, complete, filled, camera, strip, shot, count, photos } = booth
+  const { phase, complete, filled, camera, strip, shot, count, photos, review } = booth
   const live = camera.status === 'live'
   const remaining = SLOT_COUNT - filled
 
   let row1: ReactNode
   let row2: ReactNode
-  let hint: ReactNode = <span className="text-booth-ink/70">Photos stay on this device</span>
+  /** Plain text on the right of the bottom row (never a button — see below). */
+  let hint: ReactNode = 'Photos stay on this device'
+  let canStartOver = false
 
   if (phase === 'shooting') {
     const label = !live
       ? 'Starting camera…'
-      : count !== null
-        ? `Look at the camera… ${count}`
-        : shot && shot.index > 1
-          ? 'Nice! Next one…'
-          : 'Smile!'
+      : review
+        ? 'Nice shot!'
+        : count !== null
+          ? `Look at the camera… ${count}`
+          : shot && shot.index > 1
+            ? 'Next one…'
+            : 'Get ready…'
     row1 = (
       <div
         role="status"
@@ -121,7 +125,7 @@ export function Controls({ booth }: { booth: Booth }) {
         Stop
       </Button>
     )
-    if (shot) hint = <span className="font-semibold">Photo {shot.index} of {shot.total}</span>
+    hint = shot ? `Photo ${shot.index} of ${shot.total}` : null
   } else if (phase === 'ready') {
     row1 = (
       <Button
@@ -151,7 +155,7 @@ export function Controls({ booth }: { booth: Booth }) {
         )}
       </div>
     )
-    hint = <span className="text-booth-ink/70">3…2…1 for each photo</span>
+    hint = '3…2…1 for each photo'
   } else if (complete) {
     row1 = (
       <div className="flex gap-2.5">
@@ -198,7 +202,8 @@ export function Controls({ booth }: { booth: Booth }) {
         ))}
       </div>
     )
-    hint = <StartOver onConfirm={booth.startOver} />
+    hint = null
+    canStartOver = true
   } else {
     row1 = (
       <Button className={`${ROW1} w-full`} icon={<Camera className={ICON} />} onClick={() => void booth.openCamera()}>
@@ -215,16 +220,24 @@ export function Controls({ booth }: { booth: Booth }) {
         Choose from gallery
       </Button>
     )
-    if (filled > 0) hint = <StartOver onConfirm={booth.startOver} />
+    if (filled > 0) {
+      hint = null
+      canStartOver = true
+    }
   }
 
   return (
     <div className="flex flex-col gap-2.5 tab:gap-3">
       {row1}
       {row2}
-      <div className="flex h-8 items-center justify-between gap-2 text-[13px] tab:text-sm">
+      {/*
+        Buttons stay at the LEFT of this row: hosts such as Netlify float a
+        "Powered by" badge over the bottom-right corner of the screen.
+      */}
+      <div className="flex h-8 items-center gap-2 text-[13px] tab:text-sm">
+        {canStartOver && <StartOver onConfirm={booth.startOver} />}
         <Progress photos={photos} />
-        {hint}
+        {hint && <span className="ml-auto min-w-0 truncate text-right text-booth-ink/70">{hint}</span>}
       </div>
     </div>
   )

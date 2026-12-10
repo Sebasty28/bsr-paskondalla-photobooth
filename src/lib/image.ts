@@ -13,6 +13,21 @@ export function slotPixelSize(slot: Slot) {
 
 type Drawable = HTMLVideoElement | HTMLImageElement
 
+/** Where the window sits on a larger photo, 0–1 per axis (same meaning as CSS object-position %). */
+export type Pos = { x: number; y: number }
+export const CENTER: Pos = { x: 0.5, y: 0.5 }
+
+/** A photo placed in a slot: the image, plus how it is framed if it can be dragged. */
+export type PlacedPhoto = { url: string; pos: Pos | null }
+
+/** Part of a sw×sh image that fills a w×h box, like CSS `object-fit: cover` + `object-position`. */
+function coverCrop(sw: number, sh: number, w: number, h: number, pos: Pos = CENTER) {
+  const scale = Math.max(w / sw, h / sh)
+  const cw = w / scale
+  const ch = h / scale
+  return { sx: (sw - cw) * pos.x, sy: (sh - ch) * pos.y, sw: cw, sh: ch }
+}
+
 function sourceSize(src: Drawable) {
   return src instanceof HTMLVideoElement
     ? { w: src.videoWidth, h: src.videoHeight }
@@ -34,18 +49,13 @@ export function cropToSlot(src: Drawable, slot: Slot, mirror = false): Promise<B
   const ctx = canvas.getContext('2d')
   if (!ctx) return Promise.reject(new Error('Canvas is not supported'))
 
-  const scale = Math.max(width / sw, height / sh)
-  const cw = width / scale
-  const ch = height / scale
-  const cx = (sw - cw) / 2
-  const cy = (sh - ch) / 2
-
+  const crop = coverCrop(sw, sh, width, height)
   if (mirror) {
     ctx.translate(width, 0)
     ctx.scale(-1, 1)
   }
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(src, cx, cy, cw, ch, 0, 0, width, height)
+  ctx.drawImage(src, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, width, height)
   return canvasToJpeg(canvas)
 }
 
@@ -79,12 +89,28 @@ export function loadFrame() {
   return framePromise
 }
 
-/** Turns a picked gallery file into a slot-sized JPEG. */
-export async function fileToSlotPhoto(file: File, slot: Slot): Promise<Blob> {
+/**
+ * Turns a picked gallery file into a JPEG that just covers the slot, keeping the
+ * whole picture (not cropped yet) so it can be dragged to choose what shows.
+ * Shrinking it to that size keeps memory low on phones (12 MP originals are huge).
+ */
+export async function fileToGalleryPhoto(file: File, slot: Slot): Promise<Blob> {
   const url = URL.createObjectURL(file)
   try {
     const img = await loadImage(url)
-    return await cropToSlot(img, slot)
+    const { width: w, height: h } = slotPixelSize(slot)
+    const iw = img.naturalWidth
+    const ih = img.naturalHeight
+    if (!iw || !ih) throw new Error('Image has no size')
+    const scale = Math.min(1, Math.max(w / iw, h / ih))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(iw * scale))
+    canvas.height = Math.max(1, Math.round(ih * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Canvas is not supported')
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    return await canvasToJpeg(canvas)
   } finally {
     URL.revokeObjectURL(url)
   }
@@ -94,10 +120,10 @@ export async function fileToSlotPhoto(file: File, slot: Slot): Promise<Blob> {
  * Builds the final photostrip: background → photos in their windows → frame on top
  * (so decorations that overlap the windows sit over the photos, as in the design).
  */
-export async function composeStrip(photoUrls: string[]): Promise<Blob> {
+export async function composeStrip(placed: PlacedPhoto[]): Promise<Blob> {
   const width = OUTPUT.width
   const height = Math.round(FRAME.height * OUTPUT_SCALE)
-  const [frame, ...photos] = await Promise.all([loadFrame(), ...photoUrls.map(loadImage)])
+  const [frame, ...photos] = await Promise.all([loadFrame(), ...placed.map((p) => loadImage(p.url))])
 
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -112,12 +138,19 @@ export async function composeStrip(photoUrls: string[]): Promise<Blob> {
   FRAME.slots.forEach((slot, i) => {
     const photo = photos[i]
     if (!photo) return
+    const dw = Math.round(slot.w * OUTPUT_SCALE)
+    const dh = Math.round(slot.h * OUTPUT_SCALE)
+    const crop = coverCrop(photo.naturalWidth, photo.naturalHeight, dw, dh, placed[i].pos ?? CENTER)
     ctx.drawImage(
       photo,
+      crop.sx,
+      crop.sy,
+      crop.sw,
+      crop.sh,
       Math.round(slot.x * OUTPUT_SCALE),
       Math.round(slot.y * OUTPUT_SCALE),
-      Math.round(slot.w * OUTPUT_SCALE),
-      Math.round(slot.h * OUTPUT_SCALE),
+      dw,
+      dh,
     )
   })
 
