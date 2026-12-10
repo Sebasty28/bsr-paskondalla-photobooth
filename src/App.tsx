@@ -1,12 +1,12 @@
 import { useEffect } from 'react'
-import { Controls } from './components/Controls'
+import { ControlPanel, StatusBar } from './components/Controls'
 import { InAppBanner } from './components/InAppBanner'
 import { PhotoStrip } from './components/PhotoStrip'
 import { ROTATE_HINT_QUERY, RotateHint } from './components/RotateHint'
 import { Toast } from './components/Toast'
 import { TIMING } from './config'
 import { useBooth } from './hooks/useBooth'
-import { useStripLayout } from './hooks/useStripLayout'
+import { STATUS_GAP, useStripLayout } from './hooks/useStripLayout'
 import { loadFrame } from './lib/image'
 
 const reducedMotion =
@@ -40,23 +40,33 @@ export default function App() {
     <div className="safe-pad fixed inset-0 flex flex-col">
       <InAppBanner />
 
-      <main className="flex min-h-0 flex-1 flex-col gap-3 tab:flex-row tab:gap-10">
+      {/*
+        One card: the photostrip with its buttons attached (under it on phones,
+        beside it on tablets). It fills whatever space is left and never overflows.
+        While the camera is on, the strip zooms into the window being shot.
+      */}
+      <main ref={layout.ref} className="relative min-h-0 flex-1">
         <h1 className="sr-only">Paskondalla Photobooth</h1>
-
-        {/*
-          The strip fills whatever space is left and never overflows it.
-          While the camera is on it zooms into the window being shot; otherwise it shows all three.
-        */}
-        <div ref={layout.ref} className="relative min-h-0 min-w-0 flex-1">
-          <div className="absolute inset-0 flex items-center justify-center tab:justify-end">
-            <section
+        <div className="absolute inset-0 flex flex-col items-center justify-center" style={{ gap: STATUS_GAP }}>
+          <section
+            aria-label="Photobooth"
+            className={`flex shrink-0 overflow-hidden bg-white shadow-[0_14px_40px_-8px_rgb(90_20_35/0.35)] ${
+              layout.mode === 'side' ? 'flex-row' : 'flex-col'
+            }`}
+            style={{
+              width: layout.cardWidth,
+              height: layout.cardHeight,
+              borderRadius: layout.cardRadius,
+              transition: zoomTransition('width', 'height'),
+            }}
+          >
+            <figure
               aria-label="Photostrip preview"
-              className="bg-white shadow-[0_14px_40px_-8px_rgb(90_20_35/0.35)]"
+              className="shrink-0"
               style={{
-                width: layout.cardWidth,
-                height: layout.cardHeight,
+                width: layout.stripBoxWidth,
+                height: layout.stripBoxHeight,
                 padding: layout.padding,
-                borderRadius: layout.cardRadius,
                 transition: zoomTransition('width', 'height'),
               }}
             >
@@ -81,14 +91,15 @@ export default function App() {
                   />
                 </div>
               </div>
-            </section>
-          </div>
-        </div>
+            </figure>
+            <ControlPanel booth={booth} mode={layout.mode} />
+          </section>
 
-        <div className="flex shrink-0 justify-center tab:min-w-0 tab:flex-1 tab:items-center tab:justify-start">
-          <div className="w-full max-w-[420px] tab:max-w-[340px]">
-            <Controls booth={booth} />
-          </div>
+          {layout.mode === 'stacked' && (
+            <div className="shrink-0" style={{ width: layout.cardWidth, transition: zoomTransition('width') }}>
+              <StatusBar booth={booth} />
+            </div>
+          )}
         </div>
       </main>
 

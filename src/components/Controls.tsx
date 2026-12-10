@@ -13,13 +13,17 @@ import {
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { SLOT_COUNT } from '../config'
 import type { Booth } from '../hooks/useBooth'
+import type { CardMode } from '../hooks/useStripLayout'
 
 /*
- * The panel has the same height in every state (row 1, row 2, status row),
- * so the strip above it never resizes while you use the booth.
+ * The buttons are part of the photostrip card: two full-width rows joined edge
+ * to edge (no gaps), the same height in every state so the strip never jumps.
+ * Stacked (phones) they must add up to PANEL_HEIGHT in useStripLayout.
  */
-const ROW1 = 'h-12 tab:h-14 text-base tab:text-lg'
-const ROW2 = 'h-11 tab:h-12 text-[15px] tab:text-base'
+const ROWS: Record<CardMode, { one: string; two: string }> = {
+  stacked: { one: 'h-12 text-[15px]', two: 'h-11 text-sm' },
+  side: { one: 'h-14 text-lg', two: 'h-12 text-base' },
+}
 const ICON = 'size-5 shrink-0'
 
 type ButtonProps = ComponentProps<'button'> & {
@@ -27,38 +31,49 @@ type ButtonProps = ComponentProps<'button'> & {
   icon?: ReactNode
 }
 
-/** Chunky "blocky" button: ink outline with a hard shadow that presses down on tap. */
-function Button({ variant = 'primary', icon, className = '', children, ...rest }: ButtonProps) {
+/** Flat, edge-to-edge button: the card's rounded corners shape the outer ones. */
+function PanelButton({ variant = 'primary', icon, className = '', children, ...rest }: ButtonProps) {
   const look =
-    variant === 'primary' ? 'bg-booth-ink text-white' : 'bg-booth-lilac text-booth-ink'
+    variant === 'primary'
+      ? 'bg-booth-ink text-white active:bg-[#34343d]'
+      : 'bg-booth-lilac text-booth-ink active:bg-[#e2dcee]'
   return (
     <button
       type="button"
-      className={`inline-flex min-w-0 items-center justify-center gap-2 rounded-2xl border-2 border-booth-ink px-4 font-semibold shadow-[0_3px_0_var(--color-booth-ink)] transition-[transform,box-shadow,opacity] duration-100 active:translate-y-[3px] active:shadow-none disabled:opacity-60 disabled:active:translate-y-0 disabled:active:shadow-[0_3px_0_var(--color-booth-ink)] ${look} ${className}`}
+      className={`flex min-w-0 items-center justify-center gap-2 px-3 font-semibold transition-colors duration-100 select-none disabled:opacity-60 ${look} ${className}`}
       {...rest}
     >
       {icon}
-      <span className="truncate">{children}</span>
+      {children}
     </button>
+  )
+}
+
+/** Full label when the card is wide enough (≥ 240px), a short one otherwise. */
+function Label({ long, short = long }: { long: string; short?: string }) {
+  if (short === long) return <span className="truncate">{long}</span>
+  return (
+    <>
+      <span className="truncate @min-[15rem]:hidden">{short}</span>
+      <span className="hidden truncate @min-[15rem]:inline">{long}</span>
+    </>
   )
 }
 
 const spinner = <LoaderCircle className={`${ICON} animate-spin`} />
 
 /** Three dots + "2 of 3" so people always know how far along the strip is. */
-function Progress({ photos }: { photos: Booth['photos'] }) {
-  const filled = photos.filter(Boolean).length
+function Progress({ booth }: { booth: Booth }) {
+  const { photos, filled, phase, shot } = booth
+  const text = phase === 'shooting' && shot ? `Photo ${shot.index} of ${shot.total}` : `${filled} of ${SLOT_COUNT}`
   return (
-    <span className="inline-flex items-center gap-2 rounded-full border-2 border-booth-ink bg-white px-2.5 py-0.5 text-[13px] font-semibold tab:text-sm">
+    <span className="inline-flex shrink-0 items-center gap-2 rounded-full border-2 border-booth-ink bg-white px-2.5 py-0.5 text-[13px] font-semibold whitespace-nowrap">
       <span className="flex gap-1" aria-hidden>
         {photos.map((p, i) => (
-          <span
-            key={i}
-            className={`size-2 rounded-full ${p ? 'bg-booth-red' : 'border border-booth-ink/40'}`}
-          />
+          <span key={i} className={`size-2 rounded-full ${p ? 'bg-booth-red' : 'border border-booth-ink/40'}`} />
         ))}
       </span>
-      {filled} of {SLOT_COUNT}
+      {text}
     </span>
   )
 }
@@ -75,7 +90,7 @@ function StartOver({ onConfirm }: { onConfirm: () => void }) {
   return (
     <button
       type="button"
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border-2 border-booth-ink px-2.5 py-0.5 text-[13px] font-semibold transition-colors tab:text-sm ${
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border-2 border-booth-ink px-2.5 py-0.5 text-[13px] font-semibold whitespace-nowrap transition-colors ${
         armed ? 'bg-booth-ink text-white' : 'bg-white text-booth-ink active:bg-booth-lilac'
       }`}
       onClick={() => {
@@ -90,16 +105,35 @@ function StartOver({ onConfirm }: { onConfirm: () => void }) {
   )
 }
 
-export function Controls({ booth }: { booth: Booth }) {
-  const { phase, complete, filled, camera, strip, shot, count, photos, review } = booth
+/**
+ * Progress + Start over. Kept at the LEFT: hosts such as Netlify float a
+ * "Powered by" badge over the bottom-right corner of the screen.
+ */
+export function StatusBar({ booth }: { booth: Booth }) {
+  const canStartOver = booth.phase === 'idle' && booth.filled > 0
+  return (
+    <div aria-label="Booth status" className="flex h-8 items-center gap-2">
+      {canStartOver && <StartOver onConfirm={booth.startOver} />}
+      <Progress booth={booth} />
+    </div>
+  )
+}
+
+function hintFor(booth: Booth) {
+  if (booth.phase === 'ready') return '3…2…1 for each photo. Tap Start when you’re ready.'
+  if (booth.phase === 'shooting') return 'Look at the camera and smile!'
+  if (booth.complete) return 'Download it or share it to your story. Retake any photo you don’t like.'
+  return 'Three photos, one strip. Photos stay on this device.'
+}
+
+export function ControlPanel({ booth, mode }: { booth: Booth; mode: CardMode }) {
+  const { phase, complete, filled, camera, strip, count, shot, photos, review } = booth
   const live = camera.status === 'live'
   const remaining = SLOT_COUNT - filled
+  const rows = ROWS[mode]
 
   let row1: ReactNode
   let row2: ReactNode
-  /** Plain text on the right of the bottom row (never a button — see below). */
-  let hint: ReactNode = 'Photos stay on this device'
-  let canStartOver = false
 
   if (phase === 'shooting') {
     const label = !live
@@ -112,89 +146,75 @@ export function Controls({ booth }: { booth: Booth }) {
             ? 'Next one…'
             : 'Get ready…'
     row1 = (
-      <div
-        role="status"
-        className={`${ROW1} flex items-center justify-center gap-2 rounded-2xl border-2 border-booth-ink bg-booth-ink px-4 font-semibold text-white`}
-      >
+      <div role="status" className={`${rows.one} flex shrink-0 items-center justify-center gap-2 bg-booth-ink px-3 font-semibold text-white`}>
         {live ? <Timer className={ICON} /> : spinner}
         <span className="truncate tabular-nums">{label}</span>
       </div>
     )
     row2 = (
-      <Button variant="secondary" className={`${ROW2} w-full`} icon={<Square className="size-4 shrink-0" />} onClick={booth.cancel}>
+      <PanelButton variant="secondary" className={`${rows.two} w-full shrink-0`} icon={<Square className="size-4 shrink-0" />} onClick={booth.cancel}>
         Stop
-      </Button>
+      </PanelButton>
     )
-    hint = shot ? `Photo ${shot.index} of ${shot.total}` : null
   } else if (phase === 'ready') {
     row1 = (
-      <Button
-        className={`${ROW1} w-full`}
-        icon={live ? <Camera className={ICON} /> : spinner}
-        disabled={!live}
-        onClick={booth.startShooting}
-      >
-        {!live ? 'Starting camera…' : remaining === 1 ? 'Start' : `Start · ${remaining} photos`}
-      </Button>
+      <PanelButton className={`${rows.one} w-full shrink-0`} icon={live ? <Camera className={ICON} /> : spinner} disabled={!live} onClick={booth.startShooting}>
+        {live ? (
+          <Label long={remaining === 1 ? 'Start' : `Start · ${remaining} photos`} short="Start" />
+        ) : (
+          <Label long="Starting camera…" short="Starting…" />
+        )}
+      </PanelButton>
     )
     row2 = (
-      <div className="flex gap-2.5">
-        <Button variant="secondary" className={`${ROW2} flex-1`} icon={<X className={ICON} />} onClick={booth.cancel}>
+      <div className={`${rows.two} flex shrink-0 divide-x divide-booth-ink/15`}>
+        <PanelButton variant="secondary" className="flex-1" icon={<X className={ICON} />} onClick={booth.cancel}>
           Cancel
-        </Button>
+        </PanelButton>
         {camera.canFlip && (
-          <Button
+          <PanelButton
             variant="secondary"
-            className={`${ROW2} flex-1`}
+            className="flex-1"
             icon={<SwitchCamera className={ICON} />}
             disabled={!live}
             onClick={() => void booth.flipCamera()}
           >
             Flip
-          </Button>
+          </PanelButton>
         )}
       </div>
     )
-    hint = '3…2…1 for each photo'
   } else if (complete) {
     row1 = (
-      <div className="flex gap-2.5">
-        <Button
-          className={`${ROW1} flex-1`}
-          icon={strip ? <Download className={ICON} /> : spinner}
-          disabled={!strip}
-          onClick={booth.download}
-        >
-          {!strip ? 'Preparing…' : strip.canShare ? 'Download' : 'Download photo'}
-        </Button>
+      <div className={`${rows.one} flex shrink-0 divide-x divide-white/20`}>
+        <PanelButton className="flex-1" icon={strip ? <Download className={ICON} /> : spinner} disabled={!strip} onClick={booth.download}>
+          {!strip ? (
+            <Label long="Preparing…" />
+          ) : strip.canShare ? (
+            <Label long="Download" short="Save" />
+          ) : (
+            <Label long="Download photo" short="Download" />
+          )}
+        </PanelButton>
         {strip?.canShare && (
-          <Button
-            variant="secondary"
-            className={`${ROW1} flex-1`}
-            icon={<Share2 className={ICON} />}
-            onClick={() => void booth.share()}
-          >
+          <PanelButton className="flex-1" icon={<Share2 className={ICON} />} onClick={() => void booth.share()}>
             Share
-          </Button>
+          </PanelButton>
         )}
       </div>
     )
     row2 = (
-      <div
-        className={`${ROW2} flex items-stretch gap-1.5 rounded-2xl border-2 border-booth-ink bg-white p-1`}
-        role="group"
-        aria-label="Retake a photo"
-      >
-        <span className="flex items-center gap-1.5 pr-1 pl-2 font-semibold">
+      <div className={`${rows.two} flex shrink-0 divide-x divide-booth-ink/15 bg-booth-lilac`} role="group" aria-label="Retake a photo">
+        <span className="flex shrink-0 items-center gap-1.5 px-3 font-semibold text-booth-ink">
           <RotateCcw className="size-4 shrink-0" />
-          Retake
+          <span className="hidden @min-[15rem]:inline">Retake</span>
         </span>
         {photos.map((_, i) => (
           <button
             key={i}
             type="button"
             aria-label={`Retake photo ${i + 1}`}
-            className="flex-1 rounded-xl bg-booth-lilac font-bold transition-transform duration-100 active:scale-95 active:bg-booth-ink active:text-white"
+            className="min-w-0 flex-1 font-bold text-booth-ink transition-colors duration-100 active:bg-booth-ink active:text-white"
             onClick={() => void booth.retake(i)}
           >
             {i + 1}
@@ -202,43 +222,32 @@ export function Controls({ booth }: { booth: Booth }) {
         ))}
       </div>
     )
-    hint = null
-    canStartOver = true
   } else {
     row1 = (
-      <Button className={`${ROW1} w-full`} icon={<Camera className={ICON} />} onClick={() => void booth.openCamera()}>
-        {filled === 0 ? 'Open camera' : 'Continue with camera'}
-      </Button>
+      <PanelButton className={`${rows.one} w-full shrink-0`} icon={<Camera className={ICON} />} onClick={() => void booth.openCamera()}>
+        <Label long={filled === 0 ? 'Open camera' : 'Continue with camera'} short={filled === 0 ? 'Open camera' : 'Continue'} />
+      </PanelButton>
     )
     row2 = (
-      <Button
-        variant="secondary"
-        className={`${ROW2} w-full`}
-        icon={<ImagePlus className={ICON} />}
-        onClick={() => booth.choosePhoto()}
-      >
-        Choose from gallery
-      </Button>
+      <PanelButton variant="secondary" className={`${rows.two} w-full shrink-0`} icon={<ImagePlus className={ICON} />} onClick={() => booth.choosePhoto()}>
+        <Label long="Choose from gallery" short="Gallery" />
+      </PanelButton>
     )
-    if (filled > 0) {
-      hint = null
-      canStartOver = true
-    }
   }
 
   return (
-    <div className="flex flex-col gap-2.5 tab:gap-3">
+    <div className="@container flex min-w-0 flex-1 flex-col">
+      {mode === 'side' && (
+        <div className="flex flex-1 flex-col gap-3 p-5">
+          <h2 className="text-xl leading-tight font-bold text-booth-ink">Paskondalla Photobooth</h2>
+          <p className="text-[15px] leading-snug text-booth-ink/70">{hintFor(booth)}</p>
+          <div className="mt-auto">
+            <StatusBar booth={booth} />
+          </div>
+        </div>
+      )}
       {row1}
       {row2}
-      {/*
-        Buttons stay at the LEFT of this row: hosts such as Netlify float a
-        "Powered by" badge over the bottom-right corner of the screen.
-      */}
-      <div className="flex h-8 items-center gap-2 text-[13px] tab:text-sm">
-        {canStartOver && <StartOver onConfirm={booth.startOver} />}
-        <Progress photos={photos} />
-        {hint && <span className="ml-auto min-w-0 truncate text-right text-booth-ink/70">{hint}</span>}
-      </div>
     </div>
   )
 }

@@ -39,6 +39,8 @@ The design lives in [`design/`](design/). The app uses a processed copy:
    ```
 
    This finds the windows, cuts them out, writes `public/frame.webp` at 1080 px wide and updates `src/frame.json`. It uses your installed Chrome or Edge to render; set `CHROME_PATH` if it can't find one.
+
+   It also **widens the design so each photo window is 3:2**, which gives a wider strip that fills phone screens better. The wider page reveals more of the background, and side decorations move outward with the window edges. Nothing is stretched. To change the shape, edit `--window-aspect 3:2` in the `frame` script in `package.json`. To keep the design's own shape, run `node scripts/prepare-frame.mjs design/<file>.svg` without that option.
 4. Open the site with `?debug` at the end of the URL, for example `http://localhost:5173/?debug`. Dashed outlines show where the app thinks the windows are; they should match the frame.
 
 **From a PNG instead**

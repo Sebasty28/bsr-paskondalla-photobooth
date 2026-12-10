@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "preview:phone": "vite preview --host --mode phone",
     "typecheck": "tsc --noEmit",
-    "frame": "node scripts/prepare-frame.mjs"
+    "frame": "node scripts/prepare-frame.mjs --window-aspect 3:2"
   },
   "dependencies": {
     "lucide-react": "^1.89.0",

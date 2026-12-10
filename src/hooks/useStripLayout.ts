@@ -1,23 +1,39 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { CARD_PADDING_PX, FRAME } from '../config'
 
+/** Button panel attached under the strip on phones: row 1 (48px) + row 2 (44px). */
+export const PANEL_HEIGHT = 92
+/** Button panel beside the strip, inside the same card, on tablets. */
+export const PANEL_WIDTH = 300
+/** "Start over / 2 of 3" row under the card on phones, and the gap above it. */
+export const STATUS_HEIGHT = 32
+export const STATUS_GAP = 8
+
 /** In a close-up, the photo window fills at most this share of the space; the rest shows the frame around it. */
 const FOCUS_FILL_W = 0.94
 const FOCUS_FILL_H = 0.82
 
 const RATIO = FRAME.width / FRAME.height
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
+const fit = (w: number, h: number) => Math.max(0, Math.floor(Math.min(w, h * RATIO)))
+
+export type CardMode = 'stacked' | 'side'
 
 /**
- * Sizes the photostrip card for the space `ref` is attached to, in two views:
+ * Sizes the booth card — photostrip plus its attached buttons — for the space
+ * `ref` is attached to.
  *
- * - whole strip (`focusSlot` null): the card fits entirely, like `object-fit: contain`
- * - close-up on one window: the card fills the space and the strip is zoomed
- *   and panned so that window sits in the middle, as large as possible
+ * Two arrangements, whichever gives the bigger strip:
+ * - stacked (phones): buttons attached under the strip, status row below the card
+ * - side (tablets):   buttons in a panel to the right of the strip, same card
+ *
+ * And two views of the strip:
+ * - whole strip (`focusSlot` null): fits entirely, like `object-fit: contain`
+ * - close-up on one window: the strip area grows to fill the space and the
+ *   strip is zoomed and panned so that window sits in the middle
  *
  * The strip is always rendered at the close-up size (`baseWidth`), so the live
  * camera stays sharp, and is scaled down with a transform for the whole view.
- * The card's size and the strip's transform animate together between views.
  */
 export function useStripLayout(focusSlot: number | null) {
   const ref = useRef<HTMLDivElement>(null)
@@ -45,17 +61,27 @@ export function useStripLayout(focusSlot: number | null) {
   }, [])
 
   const padding = CARD_PADDING_PX
-  const innerW = Math.max(0, space.w - 2 * padding)
-  const innerH = Math.max(0, space.h - 2 * padding)
 
-  // Whole strip: as large as fits inside the card's white border.
-  const fullW = Math.max(0, Math.floor(Math.min(innerW, innerH * RATIO)))
+  // Room for the strip itself (inside its 3px white border) in each arrangement.
+  const stacked = {
+    w: Math.max(0, space.w - 2 * padding),
+    h: Math.max(0, space.h - STATUS_GAP - STATUS_HEIGHT - PANEL_HEIGHT - 2 * padding),
+  }
+  const side = {
+    w: Math.max(0, space.w - PANEL_WIDTH - 2 * padding),
+    h: Math.max(0, space.h - 2 * padding),
+  }
+  const mode: CardMode = space.w >= 600 && fit(side.w, side.h) > fit(stacked.w, stacked.h) ? 'side' : 'stacked'
+  const inner = mode === 'side' ? side : stacked
+
+  // Whole strip.
+  const fullW = fit(inner.w, inner.h)
   const fullH = Math.floor(fullW / RATIO)
-  const clipRadius = Math.max(4, fullW * 0.035)
+  const clipRadius = Math.max(4, fullW * 0.03)
 
   // Close-up size (every window is the same size, so window 1 decides it).
   const sizing = FRAME.slots[0]
-  const slotW = Math.min(innerW * FOCUS_FILL_W, innerH * FOCUS_FILL_H * (sizing.w / sizing.h))
+  const slotW = Math.min(inner.w * FOCUS_FILL_W, inner.h * FOCUS_FILL_H * (sizing.w / sizing.h))
   const baseWidth = Math.max(fullW, Math.round((slotW * FRAME.width) / sizing.w))
   const baseHeight = Math.round(baseWidth / RATIO)
 
@@ -68,24 +94,31 @@ export function useStripLayout(focusSlot: number | null) {
   if (focusSlot !== null && baseWidth > fullW) {
     const slot = FRAME.slots[focusSlot]
     const k = baseWidth / FRAME.width
-    clipW = Math.min(innerW, baseWidth)
-    clipH = Math.min(innerH, baseHeight)
+    clipW = Math.min(inner.w, baseWidth)
+    clipH = Math.min(inner.h, baseHeight)
     scale = 1
     // Centre the window, but never show past the strip's own edges.
     x = clamp(clipW / 2 - (slot.x + slot.w / 2) * k, clipW - baseWidth, 0)
     y = clamp(clipH / 2 - (slot.y + slot.h / 2) * k, clipH - baseHeight, 0)
   }
 
+  const stripBoxW = clipW + 2 * padding
+  const stripBoxH = clipH + 2 * padding
+
   return {
     ref,
+    mode,
     /** False until the first measurement has been painted (skip the intro animation). */
     animate,
     padding,
-    /** Card size including its white padding. */
-    cardWidth: clipW + 2 * padding,
-    cardHeight: clipH + 2 * padding,
+    /** The whole card: strip (with its white border) + attached buttons. */
+    cardWidth: mode === 'side' ? stripBoxW + PANEL_WIDTH : stripBoxW,
+    cardHeight: mode === 'side' ? stripBoxH : stripBoxH + PANEL_HEIGHT,
     // Outer corner = inner corner + border, so the white border is even all the way round.
     cardRadius: clipRadius + padding,
+    /** The strip's part of the card, including its white border. */
+    stripBoxWidth: stripBoxW,
+    stripBoxHeight: stripBoxH,
     clipRadius,
     baseWidth,
     baseHeight,
