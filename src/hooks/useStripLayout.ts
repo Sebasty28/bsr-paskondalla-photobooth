@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { CARD_PADDING_RATIO, FRAME } from '../config'
+import { CARD_PADDING_PX, FRAME } from '../config'
 
 /** In a close-up, the photo window fills at most this share of the space; the rest shows the frame around it. */
 const FOCUS_FILL_W = 0.94
@@ -44,16 +44,16 @@ export function useStripLayout(focusSlot: number | null) {
     }
   }, [])
 
-  const p = CARD_PADDING_RATIO
-
-  // Whole strip: card = strip + white padding on every side.
-  const fullW = Math.max(0, Math.floor(Math.min(space.w / (1 + 2 * p), space.h / (1 / RATIO + 2 * p))))
-  const fullH = Math.floor(fullW / RATIO)
-  const padding = Math.floor(fullW * p)
-
-  // Close-up size (every window is the same size, so window 1 decides it).
+  const padding = CARD_PADDING_PX
   const innerW = Math.max(0, space.w - 2 * padding)
   const innerH = Math.max(0, space.h - 2 * padding)
+
+  // Whole strip: as large as fits inside the card's white border.
+  const fullW = Math.max(0, Math.floor(Math.min(innerW, innerH * RATIO)))
+  const fullH = Math.floor(fullW / RATIO)
+  const clipRadius = Math.max(4, fullW * 0.035)
+
+  // Close-up size (every window is the same size, so window 1 decides it).
   const sizing = FRAME.slots[0]
   const slotW = Math.min(innerW * FOCUS_FILL_W, innerH * FOCUS_FILL_H * (sizing.w / sizing.h))
   const baseWidth = Math.max(fullW, Math.round((slotW * FRAME.width) / sizing.w))
@@ -84,8 +84,9 @@ export function useStripLayout(focusSlot: number | null) {
     /** Card size including its white padding. */
     cardWidth: clipW + 2 * padding,
     cardHeight: clipH + 2 * padding,
-    cardRadius: Math.round(padding * 1.3),
-    clipRadius: Math.max(4, fullW * 0.035),
+    // Outer corner = inner corner + border, so the white border is even all the way round.
+    cardRadius: clipRadius + padding,
+    clipRadius,
     baseWidth,
     baseHeight,
     transform: `translate(${x}px, ${y}px) scale(${scale})`,

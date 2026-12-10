@@ -48,5 +48,5 @@ export const OUTPUT = {
   filename: 'paskondalla-photostrip.jpg',
 }
 
-/** Card padding around the strip, as a fraction of the strip width (matches the design). */
-export const CARD_PADDING_RATIO = 0.076
+/** White border between the card's edge and the frame artwork, in CSS px (same on every screen). */
+export const CARD_PADDING_PX = 3
