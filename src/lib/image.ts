@@ -13,19 +13,27 @@ export function slotPixelSize(slot: Slot) {
 
 type Drawable = HTMLVideoElement | HTMLImageElement
 
-/** Where the window sits on a larger photo, 0–1 per axis (same meaning as CSS object-position %). */
-export type Pos = { x: number; y: number }
-export const CENTER: Pos = { x: 0.5, y: 0.5 }
+/**
+ * How a gallery photo sits in its window.
+ * x / y: 0–1 per axis, which part shows (same meaning as CSS object-position %).
+ * zoom:  1 = the photo just covers the window; up to MAX_ZOOM.
+ */
+export type Crop = { x: number; y: number; zoom: number }
+export const DEFAULT_CROP: Crop = { x: 0.5, y: 0.5, zoom: 1 }
+export const MAX_ZOOM = 3
 
-/** A photo placed in a slot: the image, plus how it is framed if it can be dragged. */
-export type PlacedPhoto = { url: string; pos: Pos | null }
+/** Gallery photos are kept at most this many pixels (enough to zoom in, light on phone memory). */
+const GALLERY_MAX_PIXELS = 4_000_000
 
-/** Part of a sw×sh image that fills a w×h box, like CSS `object-fit: cover` + `object-position`. */
-function coverCrop(sw: number, sh: number, w: number, h: number, pos: Pos = CENTER) {
-  const scale = Math.max(w / sw, h / sh)
+/** A photo placed in a slot: the image, plus how it is framed if it can be adjusted. */
+export type PlacedPhoto = { url: string; crop: Crop | null }
+
+/** Part of a sw×sh image that fills a w×h box, like CSS `object-fit: cover` + `object-position`, zoomed. */
+function coverCrop(sw: number, sh: number, w: number, h: number, crop: Crop = DEFAULT_CROP) {
+  const scale = Math.max(w / sw, h / sh) * crop.zoom
   const cw = w / scale
   const ch = h / scale
-  return { sx: (sw - cw) * pos.x, sy: (sh - ch) * pos.y, sw: cw, sh: ch }
+  return { sx: (sw - cw) * crop.x, sy: (sh - ch) * crop.y, sw: cw, sh: ch }
 }
 
 function sourceSize(src: Drawable) {
@@ -90,11 +98,11 @@ export function loadFrame() {
 }
 
 /**
- * Turns a picked gallery file into a JPEG that just covers the slot, keeping the
- * whole picture (not cropped yet) so it can be dragged to choose what shows.
- * Shrinking it to that size keeps memory low on phones (12 MP originals are huge).
+ * Turns a picked gallery file into a JPEG of the whole picture (not cropped yet),
+ * so it can be moved and zoomed in its window. It is kept large enough to zoom in
+ * sharply but shrunk from 12 MP originals so phones don't run out of memory.
  */
-export async function fileToGalleryPhoto(file: File, slot: Slot): Promise<Blob> {
+export async function fileToGalleryPhoto(file: File, slot: Slot): Promise<{ blob: Blob; aspect: number }> {
   const url = URL.createObjectURL(file)
   try {
     const img = await loadImage(url)
@@ -102,7 +110,8 @@ export async function fileToGalleryPhoto(file: File, slot: Slot): Promise<Blob> 
     const iw = img.naturalWidth
     const ih = img.naturalHeight
     if (!iw || !ih) throw new Error('Image has no size')
-    const scale = Math.min(1, Math.max(w / iw, h / ih))
+    const cover = Math.max(w / iw, h / ih)
+    const scale = Math.min(1, Math.max(cover, Math.min(cover * MAX_ZOOM, Math.sqrt(GALLERY_MAX_PIXELS / (iw * ih)))))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(iw * scale))
     canvas.height = Math.max(1, Math.round(ih * scale))
@@ -110,7 +119,7 @@ export async function fileToGalleryPhoto(file: File, slot: Slot): Promise<Blob> 
     if (!ctx) throw new Error('Canvas is not supported')
     ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-    return await canvasToJpeg(canvas)
+    return { blob: await canvasToJpeg(canvas), aspect: iw / ih }
   } finally {
     URL.revokeObjectURL(url)
   }
@@ -140,7 +149,7 @@ export async function composeStrip(placed: PlacedPhoto[]): Promise<Blob> {
     if (!photo) return
     const dw = Math.round(slot.w * OUTPUT_SCALE)
     const dh = Math.round(slot.h * OUTPUT_SCALE)
-    const crop = coverCrop(photo.naturalWidth, photo.naturalHeight, dw, dh, placed[i].pos ?? CENTER)
+    const crop = coverCrop(photo.naturalWidth, photo.naturalHeight, dw, dh, placed[i].crop ?? DEFAULT_CROP)
     ctx.drawImage(
       photo,
       crop.sx,

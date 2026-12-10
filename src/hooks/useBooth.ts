@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FRAME, OUTPUT, SLOT_COUNT, TIMING } from '../config'
 import { canShareFile, inAppBrowser, isIOS } from '../lib/device'
-import { CENTER, composeStrip, cropToSlot, fileToGalleryPhoto, type Pos } from '../lib/image'
+import { DEFAULT_CROP, MAX_ZOOM, composeStrip, cropToSlot, fileToGalleryPhoto, type Crop } from '../lib/image'
 import { BLOCKING_ERRORS, useCamera, type CameraError } from './useCamera'
 
 /**
- * `pos` is set for gallery photos: they keep the whole picture and can be dragged
- * to choose which part fills the window. Camera shots are already cropped (null).
+ * `crop` is set for gallery photos: they keep the whole picture and can be moved
+ * and zoomed in their window. Camera shots are already cropped (null).
+ * `aspect` = the image's width / height.
  */
-export type Photo = { url: string; pos: Pos | null }
+export type Photo = { url: string; crop: Crop | null; aspect: number }
+
+/** Which photos a camera run or gallery pick is for: one slot, all of them, or the empty ones (null). */
+export type Target = number | 'all' | null
 
 /**
  * idle     – camera off (empty, partly filled, or finished strip)
@@ -20,7 +24,7 @@ export type Phase = 'idle' | 'ready' | 'shooting'
 export type Strip = { url: string; file: File; canShare: boolean }
 
 /** A button on a notice. `slot` = the photo it was for (null = the next empty ones). */
-export type NoticeAction = { kind: 'choose-photo' | 'retry'; label: string; slot: number | null }
+export type NoticeAction = { kind: 'choose-photo' | 'retry'; label: string; slot: Target }
 
 export type Notice = { tone: 'info' | 'error'; text: string; action?: NoticeAction }
 
@@ -33,7 +37,7 @@ const CAMERA_ERROR_TEXT: Record<CameraError, string> = {
   unknown: "Couldn't start the camera. Please try again.",
 }
 
-function cameraNotice(error: CameraError, slot: number | null): Notice {
+function cameraNotice(error: CameraError, slot: Target): Notice {
   let text = CAMERA_ERROR_TEXT[error]
   if (inAppBrowser && (error === 'denied' || error === 'unsupported' || error === 'unknown')) {
     text += ` Opening this page in ${isIOS ? 'Safari' : 'Chrome'} usually fixes it.`
@@ -82,11 +86,16 @@ export function useBooth() {
   const [review, setReview] = useState(false)
   const [strip, setStrip] = useState<Strip | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
+  /** A gallery photo being zoomed / moved in a close-up (camera is off). */
+  const [editSlot, setEditSlot] = useState<number | null>(null)
+  /** Photos the next "Start" will take (shown on the button). */
+  const [planned, setPlanned] = useState<number[]>([])
 
   const abortRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const pickTargetRef = useRef<number | null>(null)
-  const dragTipShownRef = useRef(false)
+  const pickTargetRef = useRef<Target>(null)
+  const plannedRef = useRef<number[]>([])
+  const editTipShownRef = useRef(false)
 
   const filled = photos.filter(Boolean).length
   const complete = filled === SLOT_COUNT
@@ -94,11 +103,13 @@ export function useBooth() {
 
   const emptySlots = () =>
     photosRef.current.flatMap((p, i) => (p ? [] : [i]))
+  const allSlots = () => FRAME.slots.map((_, i) => i)
+  const slotsFor = (target: Target) => (target === 'all' ? allSlots() : target === null ? emptySlots() : [target])
 
-  const setPhoto = useCallback((slot: number, blob: Blob, pos: Pos | null) => {
+  const setPhoto = useCallback((slot: number, blob: Blob, crop: Crop | null, aspect: number) => {
     const next = [...photosRef.current]
     const old = next[slot]
-    next[slot] = { url: URL.createObjectURL(blob), pos }
+    next[slot] = { url: URL.createObjectURL(blob), crop, aspect }
     photosRef.current = next
     setPhotos(next)
     if (old) revokeLater(old.url)
@@ -106,12 +117,13 @@ export function useBooth() {
 
   // ── Finished strip ────────────────────────────────────────────────────────
   // Built as soon as all photos exist, so Share can run instantly inside the tap
-  // (iOS Safari refuses navigator.share() after slow async work).
+  // (iOS Safari refuses navigator.share() after slow async work). Not while a
+  // photo is being zoomed/moved: that rebuilds once, when editing is done.
   useEffect(() => {
     setStrip(null)
-    if (!photos.every(Boolean)) return
+    if (editSlot !== null || !photos.every(Boolean)) return
     let cancelled = false
-    composeStrip(photos.map((p) => ({ url: p!.url, pos: p!.pos })))
+    composeStrip(photos.map((p) => ({ url: p!.url, crop: p!.crop })))
       .then((blob) => {
         if (cancelled) return
         const file = new File([blob], OUTPUT.filename, { type: 'image/jpeg', lastModified: Date.now() })
@@ -125,7 +137,7 @@ export function useBooth() {
     return () => {
       cancelled = true
     }
-  }, [photos])
+  }, [photos, editSlot])
 
   useEffect(() => {
     if (!strip) return
@@ -175,7 +187,7 @@ export function useBooth() {
           if (!video) throw new Error('Camera is not ready')
           const blob = await cropToSlot(video, FRAME.slots[slot], mirroredRef.current)
           if (signal.aborted) return
-          setPhoto(slot, blob, null)
+          setPhoto(slot, blob, null, FRAME.slots[slot].w / FRAME.slots[slot].h)
           setFlash({ slot, key: performance.now() })
           setReview(true)
           await wait(TIMING.showShotMs, signal)
@@ -197,12 +209,12 @@ export function useBooth() {
   )
 
   // ── Gallery ───────────────────────────────────────────────────────────────
-  /** Opens the photo picker. `slot` = replace that photo; null = fill empty slots. */
-  const choosePhoto = useCallback((slot: number | null = null) => {
+  /** Opens the photo picker for one slot, all of them, or (null) the empty ones. */
+  const choosePhoto = useCallback((target: Target = null) => {
     const input = fileInputRef.current
     if (!input) return
-    pickTargetRef.current = slot
-    input.multiple = slot === null
+    pickTargetRef.current = target
+    input.multiple = typeof target !== 'number'
     input.value = ''
     input.click()
   }, [])
@@ -210,41 +222,57 @@ export function useBooth() {
   const onFilesPicked = useCallback(
     async (files: FileList | null) => {
       if (!files?.length) return
-      const target = pickTargetRef.current
-      const slots = target !== null ? [target] : emptySlots()
+      const slots = slotsFor(pickTargetRef.current)
       const picked = Array.from(files).slice(0, slots.length)
       let failed = false
       for (const [k, file] of picked.entries()) {
         try {
-          setPhoto(slots[k], await fileToGalleryPhoto(file, FRAME.slots[slots[k]]), CENTER)
+          const { blob, aspect } = await fileToGalleryPhoto(file, FRAME.slots[slots[k]])
+          setPhoto(slots[k], blob, DEFAULT_CROP, aspect)
         } catch (err) {
           console.error(err)
           failed = true
           setNotice({ tone: 'error', text: `Couldn't open “${file.name}”. Try a different photo.` })
         }
       }
-      if (!failed && !dragTipShownRef.current) {
-        dragTipShownRef.current = true
-        setNotice({ tone: 'info', text: 'Tip: drag a gallery photo to choose which part shows in the frame.' })
+      if (!failed && !editTipShownRef.current) {
+        editTipShownRef.current = true
+        setNotice({ tone: 'info', text: 'Tip: tap a gallery photo to zoom in or move it.' })
       }
     },
     [setPhoto],
   )
 
-  /** Saves where a dragged gallery photo now sits in its window (rebuilds the strip). */
-  const reframe = useCallback((slot: number, pos: Pos) => {
+  /** Sets how a gallery photo sits in its window. */
+  const reframe = useCallback((slot: number, crop: Crop) => {
     const photo = photosRef.current[slot]
-    if (!photo?.pos) return
+    if (!photo?.crop) return
     const next = [...photosRef.current]
-    next[slot] = { ...photo, pos }
+    next[slot] = { ...photo, crop: { ...crop, zoom: Math.min(MAX_ZOOM, Math.max(1, crop.zoom)) } }
     photosRef.current = next
     setPhotos(next)
   }, [])
 
+  /** Close-up on a gallery photo to zoom / move it. */
+  const editPhoto = useCallback((slot: number) => {
+    if (!photosRef.current[slot]?.crop) return
+    setNotice(null)
+    setEditSlot(slot)
+  }, [])
+  const finishEdit = useCallback(() => setEditSlot(null), [])
+  const setZoom = useCallback(
+    (slot: number, zoom: number) => {
+      const crop = photosRef.current[slot]?.crop
+      if (crop) reframe(slot, { ...crop, zoom })
+    },
+    [reframe],
+  )
+  const resetCrop = useCallback((slot: number) => reframe(slot, DEFAULT_CROP), [reframe])
+
   // ── Actions ───────────────────────────────────────────────────────────────
   /** Starts the camera; on failure shows why. `slot` = what it was opened for. */
   const startCam = useCallback(
-    async (slot: number | null, run: typeof startCamera = startCamera) => {
+    async (slot: Target, run: typeof startCamera = startCamera) => {
       const result = await run()
       if (result === 'live') return true
       if (result !== 'cancelled') setNotice(cameraNotice(result, slot))
@@ -253,19 +281,34 @@ export function useBooth() {
     [startCamera],
   )
 
-  const openCamera = useCallback(async () => {
-    const [first] = emptySlots()
-    if (first === undefined) return
+  /** Camera on, waiting for Start, for the empty photos (null) or all three ('all'). */
+  const openCamera = useCallback(
+    async (target: 'all' | null = null) => {
+      const slots = slotsFor(target)
+      if (!slots.length) return
+      setNotice(null)
+      setEditSlot(null)
+      plannedRef.current = slots
+      setPlanned(slots)
+      setActiveSlot(slots[0])
+      setPhase('ready')
+      if (!(await startCam(target))) resetRun()
+    },
+    [startCam, resetRun],
+  )
+
+  /** Re-shoot all three. Opens the camera first, so nothing is lost until Start. */
+  const retakeAll = useCallback(() => {
     setNotice(null)
-    setActiveSlot(first)
-    setPhase('ready')
-    if (!(await startCam(null))) resetRun()
-  }, [startCam, resetRun])
+    if (cameraBlocked) return choosePhoto('all')
+    cancel()
+    void openCamera('all')
+  }, [cameraBlocked, choosePhoto, cancel, openCamera])
 
   const flipCamera = useCallback(() => startCam(null, camera.flip), [startCam, camera.flip])
 
   const startShooting = useCallback(() => {
-    const slots = emptySlots()
+    const slots = plannedRef.current.length ? plannedRef.current : emptySlots()
     if (slots.length) void runShots(slots)
   }, [runShots])
 
@@ -275,6 +318,7 @@ export function useBooth() {
       // Camera can't work here — go straight to the gallery (must happen inside the tap).
       if (cameraBlocked) return choosePhoto(slot)
       cancel()
+      setEditSlot(null)
       setActiveSlot(slot)
       setShot({ index: 1, total: 1 })
       setPhase('shooting')
@@ -286,6 +330,7 @@ export function useBooth() {
 
   const startOver = useCallback(() => {
     cancel()
+    setEditSlot(null)
     photosRef.current.forEach((p) => p && revokeLater(p.url))
     const empty = Array<Photo | null>(SLOT_COUNT).fill(null)
     photosRef.current = empty
@@ -317,9 +362,10 @@ export function useBooth() {
       setNotice(null)
       if (action.kind === 'choose-photo') choosePhoto(action.slot)
       else if (action.slot === null) void openCamera()
+      else if (action.slot === 'all') retakeAll()
       else void retake(action.slot)
     },
-    [choosePhoto, openCamera, retake],
+    [choosePhoto, openCamera, retakeAll, retake],
   )
 
   const share = useCallback(async () => {
@@ -366,6 +412,8 @@ export function useBooth() {
     review,
     strip,
     notice,
+    editSlot,
+    planned: planned.length,
     cameraBlocked,
     fileInputRef,
     dismissNotice,
@@ -379,6 +427,11 @@ export function useBooth() {
     choosePhoto,
     onFilesPicked,
     reframe,
+    editPhoto,
+    finishEdit,
+    setZoom,
+    resetCrop,
+    retakeAll,
     download,
     share,
   }

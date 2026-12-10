@@ -74,7 +74,11 @@ The site **must be served over HTTPS**, or the camera won't open. All of those h
   - Download saves to the *Files* app.
   - To put the strip in *Photos*, tap **Share → Save Image**, or long-press the finished strip.
 - **Opened from Instagram / Facebook / TikTok?** Those in-app browsers often block the camera and downloads. The page shows a banner telling people to open it in Safari or Chrome; on Android there's a one-tap link.
-- If the camera is blocked or missing, people can fill the strip with **Choose from gallery** instead. Gallery photos can be **dragged inside their window** to choose which part shows; the finished strip uses that framing.
+- If the camera is blocked or missing, people can fill the strip with **Choose from gallery** instead.
+  - Drag a gallery photo inside its window to move it. Pinch, or use the mouse wheel, to zoom.
+  - Tap a gallery photo to open it in a close-up with a zoom slider, Reset, Replace and Done.
+  - The finished strip uses that framing.
+- **Retake all** opens the camera on photo 1 and re-shoots all three when you tap Start. Cancelling first loses nothing. **1 / 2 / 3** retake a single photo.
 - Buttons in the bottom row stay on the left, because hosts like Netlify may float a "Powered by" badge over the bottom-right corner.
 
 ## Project map

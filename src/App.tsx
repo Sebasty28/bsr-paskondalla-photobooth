@@ -6,16 +6,18 @@ import { ROTATE_HINT_QUERY, RotateHint } from './components/RotateHint'
 import { Toast } from './components/Toast'
 import { TIMING } from './config'
 import { useBooth } from './hooks/useBooth'
-import { STATUS_GAP, useStripLayout } from './hooks/useStripLayout'
+import { PANEL_GAP, STATUS_GAP, useStripLayout } from './hooks/useStripLayout'
 import { loadFrame } from './lib/image'
+
+const CARD_SHADOW = 'shadow-[0_14px_40px_-8px_rgb(90_20_35/0.35)]'
 
 const reducedMotion =
   typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export default function App() {
   const booth = useBooth()
-  // Close-up on the active window whenever the camera is on (waiting for Start, or shooting).
-  const layout = useStripLayout(booth.phase === 'idle' ? null : booth.activeSlot)
+  // Close-up on the active window while the camera is on, or on a gallery photo being edited.
+  const layout = useStripLayout(booth.phase === 'idle' ? booth.editSlot : booth.activeSlot)
   const { cancel } = booth
 
   const zoomTransition = (...props: string[]) =>
@@ -41,8 +43,8 @@ export default function App() {
       <InAppBanner />
 
       {/*
-        One card: the photostrip with its buttons attached (under it on phones,
-        beside it on tablets). It fills whatever space is left and never overflows.
+        The photostrip card and the button card (under it on phones, beside it on
+        tablets). Together they fill whatever space is left and never overflow.
         While the camera is on, the strip zooms into the window being shot.
       */}
       <main ref={layout.ref} className="relative min-h-0 flex-1">
@@ -50,23 +52,22 @@ export default function App() {
         <div className="absolute inset-0 flex flex-col items-center justify-center" style={{ gap: STATUS_GAP }}>
           <section
             aria-label="Photobooth"
-            className={`flex shrink-0 overflow-hidden bg-white shadow-[0_14px_40px_-8px_rgb(90_20_35/0.35)] ${
-              layout.mode === 'side' ? 'flex-row' : 'flex-col'
-            }`}
+            className={`flex shrink-0 ${layout.mode === 'side' ? 'flex-row' : 'flex-col'}`}
             style={{
-              width: layout.cardWidth,
-              height: layout.cardHeight,
-              borderRadius: layout.cardRadius,
+              width: layout.groupWidth,
+              height: layout.groupHeight,
+              gap: PANEL_GAP,
               transition: zoomTransition('width', 'height'),
             }}
           >
             <figure
               aria-label="Photostrip preview"
-              className="shrink-0"
+              className={`shrink-0 bg-white ${CARD_SHADOW}`}
               style={{
                 width: layout.stripBoxWidth,
                 height: layout.stripBoxHeight,
                 padding: layout.padding,
+                borderRadius: layout.cardRadius,
                 transition: zoomTransition('width', 'height'),
               }}
             >
@@ -86,17 +87,29 @@ export default function App() {
                     count={booth.count}
                     flash={booth.flash}
                     review={booth.review}
-                    finalUrl={booth.phase === 'idle' && booth.strip ? booth.strip.url : null}
+                    finalUrl={booth.phase === 'idle' && booth.editSlot === null && booth.strip ? booth.strip.url : null}
+                    editSlot={booth.phase === 'idle' ? booth.editSlot : null}
                     onReframe={booth.phase === 'idle' ? booth.reframe : undefined}
+                    onEdit={booth.phase === 'idle' ? booth.editPhoto : undefined}
                   />
                 </div>
               </div>
             </figure>
-            <ControlPanel booth={booth} mode={layout.mode} />
+            <div
+              className={`flex shrink-0 flex-col overflow-hidden bg-white ${CARD_SHADOW}`}
+              style={{
+                width: layout.panelWidth,
+                height: layout.panelHeight,
+                borderRadius: layout.cardRadius + 4,
+                transition: zoomTransition('width', 'height'),
+              }}
+            >
+              <ControlPanel booth={booth} mode={layout.mode} />
+            </div>
           </section>
 
           {layout.mode === 'stacked' && (
-            <div className="shrink-0" style={{ width: layout.cardWidth, transition: zoomTransition('width') }}>
+            <div className="shrink-0" style={{ width: layout.groupWidth, transition: zoomTransition('width') }}>
               <StatusBar booth={booth} />
             </div>
           )}

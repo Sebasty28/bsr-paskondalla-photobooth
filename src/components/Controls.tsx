@@ -1,5 +1,6 @@
 import {
   Camera,
+  Check,
   Download,
   ImagePlus,
   LoaderCircle,
@@ -9,14 +10,17 @@ import {
   SwitchCamera,
   Timer,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { SLOT_COUNT } from '../config'
+import { MAX_ZOOM } from '../lib/image'
 import type { Booth } from '../hooks/useBooth'
 import type { CardMode } from '../hooks/useStripLayout'
 
 /*
- * The buttons are part of the photostrip card: two full-width rows joined edge
+ * The buttons sit in their own card under (or beside) the photostrip: two rows joined edge
  * to edge (no gaps), the same height in every state so the strip never jumps.
  * Stacked (phones) they must add up to PANEL_HEIGHT in useStripLayout.
  */
@@ -31,7 +35,7 @@ type ButtonProps = ComponentProps<'button'> & {
   icon?: ReactNode
 }
 
-/** Flat, edge-to-edge button: the card's rounded corners shape the outer ones. */
+/** Flat, edge-to-edge button: the button card's rounded corners shape the outer ones. */
 function PanelButton({ variant = 'primary', icon, className = '', children, ...rest }: ButtonProps) {
   const look =
     variant === 'primary'
@@ -110,7 +114,7 @@ function StartOver({ onConfirm }: { onConfirm: () => void }) {
  * "Powered by" badge over the bottom-right corner of the screen.
  */
 export function StatusBar({ booth }: { booth: Booth }) {
-  const canStartOver = booth.phase === 'idle' && booth.filled > 0
+  const canStartOver = booth.phase === 'idle' && booth.filled > 0 && booth.editSlot === null
   return (
     <div aria-label="Booth status" className="flex h-8 items-center gap-2">
       {canStartOver && <StartOver onConfirm={booth.startOver} />}
@@ -120,6 +124,7 @@ export function StatusBar({ booth }: { booth: Booth }) {
 }
 
 function hintFor(booth: Booth) {
+  if (booth.editSlot !== null) return 'Pinch or use the slider to zoom, and drag to move. Tap Done when it looks right.'
   if (booth.phase === 'ready') return '3…2…1 for each photo. Tap Start when you’re ready.'
   if (booth.phase === 'shooting') return 'Look at the camera and smile!'
   if (booth.complete) return 'Download it or share it to your story. Retake any photo you don’t like.'
@@ -127,15 +132,52 @@ function hintFor(booth: Booth) {
 }
 
 export function ControlPanel({ booth, mode }: { booth: Booth; mode: CardMode }) {
-  const { phase, complete, filled, camera, strip, count, shot, photos, review } = booth
+  const { phase, complete, filled, camera, strip, count, shot, photos, review, editSlot, planned } = booth
   const live = camera.status === 'live'
-  const remaining = SLOT_COUNT - filled
   const rows = ROWS[mode]
+  const editing = editSlot !== null ? photos[editSlot] : null
 
   let row1: ReactNode
   let row2: ReactNode
 
-  if (phase === 'shooting') {
+  if (phase === 'idle' && editSlot !== null && editing?.crop) {
+    // Close-up editor for a gallery photo: zoom row + Reset / Replace / Done.
+    const zoom = editing.crop.zoom
+    const step = (factor: number) => booth.setZoom(editSlot, Math.min(MAX_ZOOM, Math.max(1, zoom * factor)))
+    row1 = (
+      <div className={`${rows.one} flex shrink-0 items-center gap-1 bg-booth-ink px-1 text-white`}>
+        <button type="button" aria-label="Zoom out" className="grid size-10 shrink-0 place-items-center rounded-full active:bg-white/15 disabled:opacity-40" disabled={zoom <= 1} onClick={() => step(1 / 1.25)}>
+          <ZoomOut className={ICON} />
+        </button>
+        <input
+          type="range"
+          aria-label="Zoom"
+          min={1}
+          max={MAX_ZOOM}
+          step={0.01}
+          value={zoom}
+          onChange={(e) => booth.setZoom(editSlot, Number(e.target.value))}
+          className="h-8 min-w-0 flex-1 cursor-pointer accent-white"
+        />
+        <button type="button" aria-label="Zoom in" className="grid size-10 shrink-0 place-items-center rounded-full active:bg-white/15 disabled:opacity-40" disabled={zoom >= MAX_ZOOM} onClick={() => step(1.25)}>
+          <ZoomIn className={ICON} />
+        </button>
+      </div>
+    )
+    row2 = (
+      <div className={`${rows.two} flex shrink-0 divide-x divide-booth-ink/15`}>
+        <PanelButton variant="secondary" className="flex-1" aria-label="Reset" icon={<RotateCcw className="size-4 shrink-0" />} onClick={() => booth.resetCrop(editSlot)}>
+          <span className="hidden truncate @min-[15rem]:inline">Reset</span>
+        </PanelButton>
+        <PanelButton variant="secondary" className="flex-1" aria-label="Replace photo" icon={<ImagePlus className="size-4 shrink-0" />} onClick={() => booth.choosePhoto(editSlot)}>
+          <span className="hidden truncate @min-[15rem]:inline">Replace</span>
+        </PanelButton>
+        <PanelButton variant="secondary" className="flex-1 font-bold" icon={<Check className={ICON} />} onClick={booth.finishEdit}>
+          <span className="truncate">Done</span>
+        </PanelButton>
+      </div>
+    )
+  } else if (phase === 'shooting') {
     const label = !live
       ? 'Starting camera…'
       : review
@@ -160,7 +202,7 @@ export function ControlPanel({ booth, mode }: { booth: Booth; mode: CardMode }) 
     row1 = (
       <PanelButton className={`${rows.one} w-full shrink-0`} icon={live ? <Camera className={ICON} /> : spinner} disabled={!live} onClick={booth.startShooting}>
         {live ? (
-          <Label long={remaining === 1 ? 'Start' : `Start · ${remaining} photos`} short="Start" />
+          <Label long={planned === 1 ? 'Start' : `Start · ${planned} photos`} short="Start" />
         ) : (
           <Label long="Starting camera…" short="Starting…" />
         )}
@@ -205,10 +247,14 @@ export function ControlPanel({ booth, mode }: { booth: Booth; mode: CardMode }) 
     )
     row2 = (
       <div className={`${rows.two} flex shrink-0 divide-x divide-booth-ink/15 bg-booth-lilac`} role="group" aria-label="Retake a photo">
-        <span className="flex shrink-0 items-center gap-1.5 px-3 font-semibold text-booth-ink">
+        <button
+          type="button"
+          className="flex shrink-0 items-center gap-1.5 px-3 font-semibold text-booth-ink transition-colors duration-100 active:bg-booth-ink active:text-white"
+          onClick={booth.retakeAll}
+        >
           <RotateCcw className="size-4 shrink-0" />
-          <span className="hidden @min-[15rem]:inline">Retake</span>
-        </span>
+          <Label long="Retake all" short="All" />
+        </button>
         {photos.map((_, i) => (
           <button
             key={i}

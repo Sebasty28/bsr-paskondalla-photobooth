@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { CARD_PADDING_PX, FRAME } from '../config'
 
-/** Button panel attached under the strip on phones: row 1 (48px) + row 2 (44px). */
+/** Button card under the strip on phones: row 1 (48px) + row 2 (44px). */
 export const PANEL_HEIGHT = 92
-/** Button panel beside the strip, inside the same card, on tablets. */
+/** Button card beside the strip on tablets. */
 export const PANEL_WIDTH = 300
+/** Space between the photostrip card and the button card. */
+export const PANEL_GAP = 10
 /** "Start over / 2 of 3" row under the card on phones, and the gap above it. */
 export const STATUS_HEIGHT = 32
 export const STATUS_GAP = 8
@@ -20,12 +22,12 @@ const fit = (w: number, h: number) => Math.max(0, Math.floor(Math.min(w, h * RAT
 export type CardMode = 'stacked' | 'side'
 
 /**
- * Sizes the booth card — photostrip plus its attached buttons — for the space
- * `ref` is attached to.
+ * Sizes the photostrip card and the button card next to it for the space `ref`
+ * is attached to.
  *
  * Two arrangements, whichever gives the bigger strip:
- * - stacked (phones): buttons attached under the strip, status row below the card
- * - side (tablets):   buttons in a panel to the right of the strip, same card
+ * - stacked (phones): button card under the strip card, status row below that
+ * - side (tablets):   button card to the right of the strip card
  *
  * And two views of the strip:
  * - whole strip (`focusSlot` null): fits entirely, like `object-fit: contain`
@@ -65,10 +67,10 @@ export function useStripLayout(focusSlot: number | null) {
   // Room for the strip itself (inside its 3px white border) in each arrangement.
   const stacked = {
     w: Math.max(0, space.w - 2 * padding),
-    h: Math.max(0, space.h - STATUS_GAP - STATUS_HEIGHT - PANEL_HEIGHT - 2 * padding),
+    h: Math.max(0, space.h - STATUS_GAP - STATUS_HEIGHT - PANEL_GAP - PANEL_HEIGHT - 2 * padding),
   }
   const side = {
-    w: Math.max(0, space.w - PANEL_WIDTH - 2 * padding),
+    w: Math.max(0, space.w - PANEL_GAP - PANEL_WIDTH - 2 * padding),
     h: Math.max(0, space.h - 2 * padding),
   }
   const mode: CardMode = space.w >= 600 && fit(side.w, side.h) > fit(stacked.w, stacked.h) ? 'side' : 'stacked'
@@ -111,9 +113,12 @@ export function useStripLayout(focusSlot: number | null) {
     /** False until the first measurement has been painted (skip the intro animation). */
     animate,
     padding,
-    /** The whole card: strip (with its white border) + attached buttons. */
-    cardWidth: mode === 'side' ? stripBoxW + PANEL_WIDTH : stripBoxW,
-    cardHeight: mode === 'side' ? stripBoxH : stripBoxH + PANEL_HEIGHT,
+    /** Both cards together: the strip card plus the button card, with the gap between. */
+    groupWidth: mode === 'side' ? stripBoxW + PANEL_GAP + PANEL_WIDTH : stripBoxW,
+    groupHeight: mode === 'side' ? stripBoxH : stripBoxH + PANEL_GAP + PANEL_HEIGHT,
+    /** The button card. */
+    panelWidth: mode === 'side' ? PANEL_WIDTH : stripBoxW,
+    panelHeight: mode === 'side' ? stripBoxH : PANEL_HEIGHT,
     // Outer corner = inner corner + border, so the white border is even all the way round.
     cardRadius: clipRadius + padding,
     /** The strip's part of the card, including its white border. */

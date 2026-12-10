@@ -1,9 +1,9 @@
-import { useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import { FRAME, type Slot } from '../config'
 import type { CameraStatus } from '../hooks/useCamera'
 import type { Photo } from '../hooks/useBooth'
 import { debugSlots } from '../lib/device'
-import type { Pos } from '../lib/image'
+import { MAX_ZOOM, type Crop } from '../lib/image'
 
 type Props = {
   width: number
@@ -19,8 +19,12 @@ type Props = {
   review: boolean
   /** Finished JPEG; shown in place of the live layers so it can be long-pressed to save. */
   finalUrl: string | null
-  /** Set when gallery photos may be dragged to re-frame them (camera idle). */
-  onReframe?: (slot: number, pos: Pos) => void
+  /** Gallery photo open in the close-up editor: every gesture on the strip adjusts it. */
+  editSlot: number | null
+  /** Set when gallery photos may be moved / zoomed (camera idle). */
+  onReframe?: (slot: number, crop: Crop) => void
+  /** Quick tap on a gallery photo: open it in the close-up editor. */
+  onEdit?: (slot: number) => void
 }
 
 /** Places an element exactly over a photo window, in % of the frame. */
@@ -33,18 +37,78 @@ function slotBox(slot: Slot): CSSProperties {
   }
 }
 
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+/** Size of a photo at zoom 1 (just covering its window), as a multiple of the window's width / height. */
+function coverSize(photoAspect: number, slot: Slot) {
+  const s = slot.w / slot.h
+  return photoAspect > s ? { w: photoAspect / s, h: 1 } : { w: 1, h: s / photoAspect }
+}
 
-type DragState = {
-  pointerId: number
+/** Lays a gallery photo out inside its window according to its crop (all in %, so it scales with the strip). */
+function cropStyle(photoAspect: number, slot: Slot, crop: Crop): CSSProperties {
+  const base = coverSize(photoAspect, slot)
+  const w = base.w * crop.zoom * 100
+  const h = base.h * crop.zoom * 100
+  return {
+    position: 'absolute',
+    maxWidth: 'none',
+    width: `${w}%`,
+    height: `${h}%`,
+    left: `${-(w - 100) * crop.x}%`,
+    top: `${-(h - 100) * crop.y}%`,
+  }
+}
+
+const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
+const TAP_MS = 400 // longer presses are left alone (iOS long-press → Save to Photos)
+
+type Point = { x: number; y: number }
+
+type Gesture = {
   slot: number
-  startX: number
-  startY: number
-  startPos: Pos
-  /** How far the picture overflows the window (px on screen) on each axis. */
-  overflowX: number
-  overflowY: number
-  pos: Pos | null
+  pointers: Map<number, Point & { x0: number; y0: number }>
+  /** The window on screen and the photo's size in it at zoom 1 (screen px). */
+  box: DOMRect
+  baseW: number
+  baseH: number
+  crop: Crop
+  /** Re-anchored whenever a finger is added or lifted. */
+  anchor: { crop: Crop; u: number; v: number; spread: number }
+  moved: boolean
+  startedAt: number
+  mouse: boolean
+}
+
+const centroid = (pts: Point[]) => ({
+  x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
+  y: pts.reduce((s, p) => s + p.y, 0) / pts.length,
+})
+const spreadOf = (pts: Point[]) => (pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0)
+
+/**
+ * Where the photo's point (u, v) — fractions of the photo — must sit so it stays
+ * under screen point `at` at `zoom`: the maths behind drag, pinch and wheel.
+ */
+function cropKeeping(g: Gesture, u: number, v: number, at: Point, zoom: number): Crop {
+  const rw = g.baseW * zoom
+  const rh = g.baseH * zoom
+  const left = at.x - g.box.left - u * rw
+  const top = at.y - g.box.top - v * rh
+  const ox = rw - g.box.width
+  const oy = rh - g.box.height
+  return {
+    zoom,
+    x: ox > 0.5 ? clamp(-left / ox, 0, 1) : 0.5,
+    y: oy > 0.5 ? clamp(-top / oy, 0, 1) : 0.5,
+  }
+}
+
+/** Which fraction of the photo is under screen point `at` right now. */
+function photoPointAt(g: Gesture, at: Point) {
+  const rw = g.baseW * g.crop.zoom
+  const rh = g.baseH * g.crop.zoom
+  const left = -(rw - g.box.width) * g.crop.x
+  const top = -(rh - g.box.height) * g.crop.y
+  return { u: (at.x - g.box.left - left) / rw, v: (at.y - g.box.top - top) / rh }
 }
 
 export function PhotoStrip({
@@ -59,92 +123,178 @@ export function PhotoStrip({
   flash,
   review,
   finalUrl,
+  editSlot,
   onReframe,
+  onEdit,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null)
-  const dragRef = useRef<DragState | null>(null)
-  const [drag, setDrag] = useState<{ slot: number; pos: Pos } | null>(null)
+  const gestureRef = useRef<Gesture | null>(null)
+  /** Starts listening on the window for the rest of a gesture (set up in the effect below). */
+  const attachRef = useRef<() => void>(() => {})
+  const [preview, setPreview] = useState<{ slot: number; crop: Crop } | null>(null)
+  // Latest props for the native (non-React) listeners below.
+  const latest = useRef({ photos, editSlot, onReframe, onEdit })
+  latest.current = { photos, editSlot, onReframe, onEdit }
 
   const slotPx = (width * FRAME.slots[0].w) / FRAME.width
   const videoSlot = FRAME.slots[activeSlot ?? 0]
   const showVideo = activeSlot !== null && cameraStatus === 'live' && !review
 
-  // ── Drag a gallery photo to choose which part fills the window ────────────
-  const slotAt = (clientX: number, clientY: number) => {
+  // ── Move / zoom gallery photos ────────────────────────────────────────────
+  /** The adjustable photo a gesture at this point is for (the open one in the editor). */
+  const targetAt = (clientX: number, clientY: number) => {
+    const { photos, editSlot } = latest.current
+    if (editSlot !== null) return photos[editSlot]?.crop ? editSlot : -1
     const r = rootRef.current!.getBoundingClientRect()
     const fx = ((clientX - r.left) / r.width) * FRAME.width
     const fy = ((clientY - r.top) / r.height) * FRAME.height
-    return FRAME.slots.findIndex((s) => fx >= s.x && fx <= s.x + s.w && fy >= s.y && fy <= s.y + s.h)
+    const i = FRAME.slots.findIndex((s) => fx >= s.x && fx <= s.x + s.w && fy >= s.y && fy <= s.y + s.h)
+    return i >= 0 && photos[i]?.crop ? i : -1
   }
 
-  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (!onReframe || dragRef.current || (e.pointerType === 'mouse' && e.button !== 0)) return
-    const slot = slotAt(e.clientX, e.clientY)
-    const photo = slot >= 0 ? photos[slot] : null
-    if (!photo?.pos) return
-    const img = rootRef.current!.querySelector<HTMLImageElement>(`[data-slot="${slot}"] img`)
-    if (!img?.naturalWidth) return
-    const box = img.getBoundingClientRect()
-    const scale = Math.max(box.width / img.naturalWidth, box.height / img.naturalHeight)
-    const overflowX = img.naturalWidth * scale - box.width
-    const overflowY = img.naturalHeight * scale - box.height
-    if (overflowX < 1 && overflowY < 1) return // already fits exactly: nothing to move
-
-    dragRef.current = {
-      pointerId: e.pointerId,
+  const startGesture = (slot: number) => {
+    const photo = latest.current.photos[slot]!
+    const box = rootRef.current!.querySelector(`[data-slot="${slot}"]`)!.getBoundingClientRect()
+    const base = coverSize(photo.aspect, FRAME.slots[slot])
+    const g: Gesture = {
       slot,
-      startX: e.clientX,
-      startY: e.clientY,
-      startPos: photo.pos,
-      overflowX,
-      overflowY,
-      pos: null,
+      pointers: new Map(),
+      box,
+      baseW: base.w * box.width,
+      baseH: base.h * box.height,
+      crop: photo.crop!,
+      anchor: { crop: photo.crop!, u: 0.5, v: 0.5, spread: 0 },
+      moved: false,
+      startedAt: performance.now(),
+      mouse: false,
     }
-    // Touch pointers already stick to the element they started on; mice need capturing.
-    if (e.pointerType === 'mouse') e.currentTarget.setPointerCapture(e.pointerId)
+    return g
   }
 
-  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    const d = dragRef.current
-    if (!d || e.pointerId !== d.pointerId) return
-    const dx = e.clientX - d.startX
-    const dy = e.clientY - d.startY
-    if (!d.pos && Math.hypot(dx, dy) < 4) return // ignore taps and long-presses
-    // Moving the finger right slides the picture right, i.e. shows more of its left side.
-    d.pos = {
-      x: d.overflowX >= 1 ? clamp01(d.startPos.x - dx / d.overflowX) : d.startPos.x,
-      y: d.overflowY >= 1 ? clamp01(d.startPos.y - dy / d.overflowY) : d.startPos.y,
-    }
-    setDrag({ slot: d.slot, pos: d.pos })
+  const reanchor = (g: Gesture) => {
+    const pts = [...g.pointers.values()]
+    if (!pts.length) return
+    const { u, v } = photoPointAt(g, centroid(pts))
+    g.anchor = { crop: g.crop, u, v, spread: spreadOf(pts) }
   }
 
-  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
-    const d = dragRef.current
-    if (!d || e.pointerId !== d.pointerId) return
-    dragRef.current = null
-    if (d.pos) onReframe?.(d.slot, d.pos)
-    setDrag(null)
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const g = gestureRef.current
+      const p = g?.pointers.get(e.pointerId)
+      if (!g || !p) return
+      p.x = e.clientX
+      p.y = e.clientY
+      const pts = [...g.pointers.values()]
+      if (!g.moved && pts.length < 2 && Math.hypot(p.x - p.x0, p.y - p.y0) < 4) return
+      g.moved = true
+      const spread = spreadOf(pts)
+      const zoom =
+        pts.length > 1 && g.anchor.spread > 0
+          ? clamp((g.anchor.crop.zoom * spread) / g.anchor.spread, 1, MAX_ZOOM)
+          : g.anchor.crop.zoom
+      g.crop = cropKeeping(g, g.anchor.u, g.anchor.v, centroid(pts), zoom)
+      setPreview({ slot: g.slot, crop: g.crop })
+    }
+
+    const onDown = (e: PointerEvent) => {
+      // A second finger joining a gesture (it may land outside the strip).
+      const g = gestureRef.current
+      if (!g || g.pointers.has(e.pointerId) || g.pointers.size >= 2 || g.mouse) return
+      g.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY })
+      g.moved = true
+      reanchor(g)
+    }
+
+    const onUp = (e: PointerEvent) => {
+      const g = gestureRef.current
+      if (!g || !g.pointers.delete(e.pointerId)) return
+      if (g.pointers.size) return reanchor(g)
+      gestureRef.current = null
+      detach()
+      const { onReframe, onEdit, editSlot } = latest.current
+      if (g.moved) onReframe?.(g.slot, g.crop)
+      else if (editSlot === null && e.type === 'pointerup' && performance.now() - g.startedAt < TAP_MS) onEdit?.(g.slot)
+      setPreview(null)
+    }
+
+    const attach = () => {
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerdown', onDown)
+      window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onUp)
+    }
+    const detach = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    attachRef.current = attach
+
+    // Mouse wheel / trackpad pinch (ctrl+wheel) zooms around the cursor.
+    const root = rootRef.current!
+    let wheel: { g: Gesture; timer?: ReturnType<typeof setTimeout> } | null = null
+    const onWheel = (e: WheelEvent) => {
+      if (!latest.current.onReframe || gestureRef.current) return
+      const slot = targetAt(e.clientX, e.clientY)
+      if (slot < 0) return
+      e.preventDefault()
+      if (!wheel || wheel.g.slot !== slot) {
+        if (wheel) clearTimeout(wheel.timer)
+        wheel = { g: startGesture(slot) }
+      }
+      const g = wheel.g
+      const at = { x: e.clientX, y: e.clientY }
+      const { u, v } = photoPointAt(g, at)
+      const zoom = clamp(g.crop.zoom * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), 1, MAX_ZOOM)
+      g.crop = cropKeeping(g, u, v, at, zoom)
+      setPreview({ slot, crop: g.crop })
+      clearTimeout(wheel.timer)
+      wheel.timer = setTimeout(() => {
+        latest.current.onReframe?.(g.slot, g.crop)
+        setPreview(null)
+        wheel = null
+      }, 250)
+    }
+    root.addEventListener('wheel', onWheel, { passive: false })
+
+    return () => {
+      detach()
+      root.removeEventListener('wheel', onWheel)
+      if (wheel) clearTimeout(wheel.timer)
+    }
+  }, [])
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!onReframe || gestureRef.current || (e.pointerType === 'mouse' && e.button !== 0)) return
+    const slot = targetAt(e.clientX, e.clientY)
+    if (slot < 0) return
+    const g = startGesture(slot)
+    g.mouse = e.pointerType === 'mouse'
+    g.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY })
+    reanchor(g)
+    gestureRef.current = g
+    if (g.mouse) e.currentTarget.setPointerCapture(e.pointerId)
+    attachRef.current()
   }
 
   return (
     <div
       ref={rootRef}
       className="no-callout relative overflow-hidden bg-white"
-      style={{ width, height, borderRadius: Math.max(4, width * 0.035), touchAction: 'none' }}
+      style={{ width, height, borderRadius: Math.max(4, width * 0.03), touchAction: 'none' }}
       onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
     >
       {FRAME.slots.map((slot, i) => {
         const photo = photos[i]
-        const pos = drag?.slot === i ? drag.pos : photo?.pos
+        const crop = preview?.slot === i ? preview.crop : photo?.crop
         return (
           <div
             key={i}
             data-slot={i}
             className={`absolute flex items-center justify-center overflow-hidden ${
-              photo?.pos && onReframe ? 'cursor-grab active:cursor-grabbing' : ''
+              crop && onReframe ? 'cursor-grab active:cursor-grabbing' : ''
             }`}
             style={{ ...slotBox(slot), background: FRAME.background }}
           >
@@ -152,8 +302,8 @@ export function PhotoStrip({
               <img
                 src={photo.url}
                 alt={`Photo ${i + 1}`}
-                className="h-full w-full object-cover"
-                style={pos ? { objectPosition: `${pos.x * 100}% ${pos.y * 100}%` } : undefined}
+                className={crop ? '' : 'h-full w-full object-cover'}
+                style={crop ? cropStyle(photo.aspect, slot, crop) : undefined}
                 draggable={false}
               />
             ) : (
@@ -197,6 +347,14 @@ export function PhotoStrip({
         draggable={false}
       />
 
+      {/* The photo being edited gets a soft outline so it's clear what the fingers move. */}
+      {editSlot !== null && (
+        <div
+          className="pointer-events-none absolute rounded-[2px] shadow-[0_0_0_2px_rgb(255_255_255/0.9),0_0_0_5px_rgb(0_0_0/0.25)]"
+          style={slotBox(FRAME.slots[editSlot])}
+        />
+      )}
+
       {activeSlot !== null && count !== null && (
         <div
           className="pointer-events-none absolute flex items-center justify-center"
@@ -213,13 +371,13 @@ export function PhotoStrip({
         </div>
       )}
 
-      {/* Hidden (not removed) while dragging, so the finger keeps its target and the live layers show through. */}
+      {/* Hidden (not removed) while adjusting, so the finger keeps its target and the live layers show through. */}
       {finalUrl && (
         <img
           src={finalUrl}
           alt="Your Paskondalla photostrip"
           className="allow-callout absolute inset-0 h-full w-full"
-          style={{ opacity: drag ? 0 : 1 }}
+          style={{ opacity: preview ? 0 : 1 }}
           draggable={false}
         />
       )}
