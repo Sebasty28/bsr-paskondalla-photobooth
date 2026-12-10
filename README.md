@@ -58,13 +58,18 @@ Export the frame as a PNG with the windows already transparent and put it in `pu
 
 ## Deploy
 
+The site is hosted on **GitHub Pages**: **https://sebasty28.github.io/bsr-paskondalla-photobooth/**
+
+It deploys itself. Every push to `main` runs [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), which builds the site and publishes it in about a minute. You can follow each deploy in the repository's **Actions** tab, and **Run workflow** there redeploys without a new commit.
+
+To check a production build locally first:
+
 ```bash
 npm run build        # outputs dist/
+npm run preview      # serves dist/ at http://localhost:4173
 ```
 
-Upload `dist/` to any static host: Netlify, Vercel, Cloudflare Pages or GitHub Pages. It works from a sub-folder too.
-
-The site **must be served over HTTPS**, or the camera won't open. All of those hosts do this by default.
+`dist/` also works on any other static host (Cloudflare Pages, Vercel…), including from a sub-folder. The site **must be served over HTTPS**, or the camera won't open.
 
 ## How saving and sharing work on phones
 
@@ -79,8 +84,6 @@ The site **must be served over HTTPS**, or the camera won't open. All of those h
   - Tap a gallery photo to open it in a close-up with a zoom slider, Reset, Replace and Done.
   - The finished strip uses that framing.
 - **Retake all** opens the camera on photo 1 and re-shoots all three when you tap Start. Cancelling first loses nothing. **1 / 2 / 3** retake a single photo.
-- Buttons in the bottom row stay on the left, because hosts like Netlify may float a "Powered by" badge over the bottom-right corner.
-
 ## Project map
 
 ```
