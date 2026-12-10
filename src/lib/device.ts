@@ -7,6 +7,12 @@ export const isIOS =
 
 export const isAndroid = /Android/i.test(ua)
 
+/** iPhone / iPod or an Android phone (Android tablets leave "Mobile" out of their user agent). */
+export const isPhone = /iPhone|iPod/.test(ua) || (isAndroid && /Mobile/i.test(ua))
+
+/** A computer: not iOS / iPadOS and not Android. */
+export const isDesktop = !isIOS && !isAndroid
+
 /**
  * Social apps open links in their own built-in browser, which often blocks the
  * camera, downloads and the share menu. We detect the common ones to suggest

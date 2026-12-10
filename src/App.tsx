@@ -6,6 +6,8 @@ import { ROTATE_HINT_QUERY, RotateHint } from './components/RotateHint'
 import { Toast } from './components/Toast'
 import { TIMING } from './config'
 import { useBooth } from './hooks/useBooth'
+import { useMediaQuery } from './hooks/useMediaQuery'
+import { isDesktop, isPhone } from './lib/device'
 import { PANEL_GAP, STATUS_GAP, useStripLayout } from './hooks/useStripLayout'
 import { loadFrame } from './lib/image'
 
@@ -16,8 +18,13 @@ const reducedMotion =
 
 export default function App() {
   const booth = useBooth()
-  // Close-up on the active window while the camera is on, or on a gallery photo being edited.
-  const layout = useStripLayout(booth.phase === 'idle' ? booth.editSlot : booth.activeSlot)
+  // Close-up on a gallery photo being edited, and on the window being shot on computers and on
+  // iPads / tablets held sideways. Phones and upright tablets shoot in the whole-strip view.
+  const portrait = useMediaQuery('(orientation: portrait)')
+  const cameraCloseUp = isDesktop || (!isPhone && !portrait)
+  const layout = useStripLayout(
+    booth.phase === 'idle' ? booth.editSlot : cameraCloseUp ? booth.activeSlot : null,
+  )
   const { cancel } = booth
 
   const zoomTransition = (...props: string[]) =>

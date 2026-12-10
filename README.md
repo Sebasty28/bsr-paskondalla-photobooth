@@ -1,6 +1,6 @@
 # Paskondalla Photobooth
 
-A one-page photobooth for phones, Android tablets and iPad. It takes three photos with a 3…2…1 countdown inside the Paskondalla frame. While the camera is on, the view zooms into each window in turn (1, 2, 3), then zooms out to show the finished strip. You can retake any single photo, then download the photostrip or share it to Instagram, Facebook, TikTok, X and other apps.
+A one-page photobooth for phones, Android tablets and iPad. It takes three photos with a 3…2…1 countdown inside the Paskondalla frame. On computers and on iPads / tablets held sideways, the view zooms into each window in turn (1, 2, 3) while the camera is on, then zooms out to show the finished strip. Phones and upright tablets take the photos in the full-strip view. You can retake any single photo, then download the photostrip or share it to Instagram, Facebook, TikTok, X and other apps.
 
 It's a static site (React + Vite + TypeScript + Tailwind) with no server and no accounts. Photos never leave the device.
 
