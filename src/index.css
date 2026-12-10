@@ -1,0 +1,133 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-booth-pink: #dea4ae;
+  --color-booth-ink: #17171c;
+  --color-booth-lilac: #f1eef7;
+  --color-booth-muted: #b8b3c2;
+  --color-booth-red: #c8102e;
+
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /* Side-by-side layout (strip left, controls right) for tablets and iPad, both orientations. */
+  --breakpoint-tab: 37.5rem;
+
+  --animate-count: count 1s ease-out both;
+  --animate-flash: flash 450ms ease-out forwards;
+  --animate-toast: toast-in 200ms ease-out both;
+
+  @keyframes count {
+    0% {
+      opacity: 0;
+      transform: scale(1.8);
+    }
+    18%,
+    78% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(0.85);
+    }
+  }
+
+  @keyframes flash {
+    from {
+      opacity: 0.95;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  /* The booth always fits the screen; nothing scrolls or rubber-bands. */
+  html,
+  body {
+    margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body {
+    background-color: var(--color-booth-pink);
+    background-image: url('./assets/pattern.svg');
+    background-size: 160px 160px;
+    color: var(--color-booth-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  /* Keeps content clear of the notch, home indicator and rounded corners. */
+  .safe-pad {
+    padding: max(0.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+      max(0.75rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  }
+
+  @media (min-width: 37.5rem) {
+    .safe-pad {
+      padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
+        max(1.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
+    }
+  }
+
+  /* No iOS long-press menu on the live strip… */
+  .no-callout {
+    -webkit-touch-callout: none;
+  }
+
+  /* …but the finished JPEG can be long-pressed → "Save to Photos". */
+  .allow-callout {
+    -webkit-touch-callout: default;
+    -webkit-user-select: auto;
+    user-select: auto;
+  }
+
+  /* Phones held sideways: the strip would be tiny, so ask to rotate. */
+  .rotate-hint {
+    display: none;
+  }
+
+  @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+    .rotate-hint {
+      display: flex;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-count {
+      animation: none;
+    }
+  }
+}
