@@ -6,6 +6,7 @@ import {
   LoaderCircle,
   RotateCcw,
   Share2,
+  Sparkles,
   Square,
   SwitchCamera,
   Timer,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { SLOT_COUNT } from '../config'
+import { filterDef } from '../lib/filters'
 import { MAX_ZOOM } from '../lib/image'
 import type { Booth } from '../hooks/useBooth'
 import type { CardMode } from '../hooks/useStripLayout'
@@ -131,7 +133,16 @@ function hintFor(booth: Booth) {
   return 'Three photos, one strip. Photos stay on this device.'
 }
 
-export function ControlPanel({ booth, mode }: { booth: Booth; mode: CardMode }) {
+export function ControlPanel({
+  booth,
+  mode,
+  onOpenFilters,
+}: {
+  booth: Booth
+  mode: CardMode
+  /** Opens the filter sheet (reindeer, red nose…). */
+  onOpenFilters: () => void
+}) {
   const { phase, complete, filled, camera, strip, count, shot, photos, review, editSlot, planned } = booth
   const live = camera.status === 'live'
   const rows = ROWS[mode]
@@ -208,20 +219,41 @@ export function ControlPanel({ booth, mode }: { booth: Booth; mode: CardMode }) 
         )}
       </PanelButton>
     )
+    const current = filterDef(booth.filter)
+    const filterIcon = booth.filterLoading ? (
+      spinner
+    ) : current.id === 'none' ? (
+      <Sparkles className={ICON} />
+    ) : (
+      <span className="text-lg leading-none" aria-hidden>
+        {current.icon}
+      </span>
+    )
+    // Narrow cards show icons only; the labels appear once there's room.
     row2 = (
       <div className={`${rows.two} flex shrink-0 divide-x divide-booth-ink/15`}>
-        <PanelButton variant="secondary" className="flex-1" icon={<X className={ICON} />} onClick={booth.cancel}>
-          Cancel
+        <PanelButton variant="secondary" className="flex-1" aria-label="Cancel" icon={<X className={ICON} />} onClick={booth.cancel}>
+          <span className="hidden truncate @min-[17rem]:inline">Cancel</span>
+        </PanelButton>
+        <PanelButton
+          variant="secondary"
+          className="flex-[1.4]"
+          aria-label={current.id === 'none' ? 'Filters' : `Filter: ${current.label}`}
+          icon={filterIcon}
+          onClick={onOpenFilters}
+        >
+          <span className="truncate">Filters</span>
         </PanelButton>
         {camera.canFlip && (
           <PanelButton
             variant="secondary"
             className="flex-1"
+            aria-label="Flip camera"
             icon={<SwitchCamera className={ICON} />}
             disabled={!live}
             onClick={() => void booth.flipCamera()}
           >
-            Flip
+            <span className="hidden truncate @min-[17rem]:inline">Flip</span>
           </PanelButton>
         )}
       </div>

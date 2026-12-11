@@ -29,7 +29,7 @@ const GALLERY_MAX_PIXELS = 4_000_000
 export type PlacedPhoto = { url: string; crop: Crop | null }
 
 /** Part of a sw×sh image that fills a w×h box, like CSS `object-fit: cover` + `object-position`, zoomed. */
-function coverCrop(sw: number, sh: number, w: number, h: number, crop: Crop = DEFAULT_CROP) {
+export function coverCrop(sw: number, sh: number, w: number, h: number, crop: Crop = DEFAULT_CROP) {
   const scale = Math.max(w / sw, h / sh) * crop.zoom
   const cw = w / scale
   const ch = h / scale
@@ -45,8 +45,14 @@ function sourceSize(src: Drawable) {
 /**
  * Draws `src` into a slot-sized canvas, centre-cropped like CSS `object-fit: cover`
  * (the same crop the live preview shows), optionally mirrored like a selfie preview.
+ * `decorate` then paints on top of the finished picture (e.g. a camera filter).
  */
-export function cropToSlot(src: Drawable, slot: Slot, mirror = false): Promise<Blob> {
+export function cropToSlot(
+  src: Drawable,
+  slot: Slot,
+  mirror = false,
+  decorate?: (ctx: CanvasRenderingContext2D, width: number, height: number) => void,
+): Promise<Blob> {
   const { width, height } = slotPixelSize(slot)
   const { w: sw, h: sh } = sourceSize(src)
   if (!sw || !sh) return Promise.reject(new Error('Image has no size yet'))
@@ -64,6 +70,8 @@ export function cropToSlot(src: Drawable, slot: Slot, mirror = false): Promise<B
   }
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(src, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, width, height)
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  decorate?.(ctx, width, height)
   return canvasToJpeg(canvas)
 }
 

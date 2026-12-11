@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FRAME, OUTPUT, SLOT_COUNT, TIMING } from '../config'
 import { canShareFile, inAppBrowser, isIOS } from '../lib/device'
+import { loadFaceTracker } from '../lib/faceTracker'
+import { createSnow, drawFilter, filterDef, preloadFilterArt, type FilterId, type FilterRuntime } from '../lib/filters'
 import { DEFAULT_CROP, MAX_ZOOM, composeStrip, cropToSlot, fileToGalleryPhoto, type Crop } from '../lib/image'
 import { BLOCKING_ERRORS, useCamera, type CameraError } from './useCamera'
 
@@ -90,6 +92,11 @@ export function useBooth() {
   const [editSlot, setEditSlot] = useState<number | null>(null)
   /** Photos the next "Start" will take (shown on the button). */
   const [planned, setPlanned] = useState<number[]>([])
+  /** Camera filter (reindeer, red nose…) and whether the face tracker is still loading. */
+  const [filter, setFilterState] = useState<FilterId>('none')
+  const [filterLoading, setFilterLoading] = useState(false)
+  /** Live filter state shared with the preview: faces found and the snow, read at each shot. */
+  const filterRef = useRef<FilterRuntime>({ id: 'none', faces: [], snow: createSnow() })
 
   const abortRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -185,7 +192,11 @@ export function useBooth() {
 
           const video = videoRef.current
           if (!video) throw new Error('Camera is not ready')
-          const blob = await cropToSlot(video, FRAME.slots[slot], mirroredRef.current)
+          const mirror = mirroredRef.current
+          // The filter is painted onto the photo exactly as the preview showed it.
+          const blob = await cropToSlot(video, FRAME.slots[slot], mirror, (ctx, w, h) =>
+            drawFilter(ctx, filterRef.current, { width: video.videoWidth, height: video.videoHeight }, w, h, mirror),
+          )
           if (signal.aborted) return
           setPhoto(slot, blob, null, FRAME.slots[slot].w / FRAME.slots[slot].h)
           setFlash({ slot, key: performance.now() })
@@ -356,6 +367,30 @@ export function useBooth() {
 
   const dismissNotice = useCallback(() => setNotice(null), [])
 
+  /** Picks a camera filter. Face filters load the face tracker the first time. */
+  const setFilter = useCallback((id: FilterId) => {
+    filterRef.current.id = id
+    setFilterState(id)
+    if (id === 'none') return
+    void preloadFilterArt()
+    if (!filterDef(id).usesFace) return
+    setFilterLoading(true)
+    loadFaceTracker()
+      .then(() => setFilterLoading(false))
+      .catch((err) => {
+        console.error(err)
+        setFilterLoading(false)
+        if (filterDef(filterRef.current.id).usesFace) {
+          filterRef.current.id = 'none'
+          setFilterState('none')
+        }
+        setNotice({
+          tone: 'error',
+          text: "Face filters couldn't start in this browser. Snow still works, or try Safari or Chrome.",
+        })
+      })
+  }, [])
+
   /** Runs a notice's button. Called inside the tap, so the photo picker may open. */
   const onNoticeAction = useCallback(
     (action: NoticeAction) => {
@@ -414,6 +449,9 @@ export function useBooth() {
     notice,
     editSlot,
     planned: planned.length,
+    filter,
+    filterLoading,
+    filterRuntime: filterRef,
     cameraBlocked,
     fileInputRef,
     dismissNotice,
@@ -432,6 +470,7 @@ export function useBooth() {
     setZoom,
     resetCrop,
     retakeAll,
+    setFilter,
     download,
     share,
   }

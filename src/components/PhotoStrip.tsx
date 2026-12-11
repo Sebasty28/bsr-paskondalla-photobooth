@@ -3,6 +3,8 @@ import { FRAME, type Slot } from '../config'
 import type { CameraStatus } from '../hooks/useCamera'
 import type { Photo } from '../hooks/useBooth'
 import { debugSlots } from '../lib/device'
+import { detectFaces, smoothFaces } from '../lib/faceTracker'
+import { drawFilter, filterDef, stepSnow, type FilterId, type FilterRuntime } from '../lib/filters'
 import { MAX_ZOOM, type Crop } from '../lib/image'
 
 type Props = {
@@ -25,6 +27,79 @@ type Props = {
   onReframe?: (slot: number, crop: Crop) => void
   /** Quick tap on a gallery photo: open it in the close-up editor. */
   onEdit?: (slot: number) => void
+  /** Camera filter shown over the live view (and baked into each shot by the booth). */
+  filter: FilterId
+  filterRuntime: RefObject<FilterRuntime>
+}
+
+/**
+ * Draws the camera filter over the live view, finding faces ~25 times a second.
+ * It writes the faces it finds into `runtime`, which the booth reads at each shot.
+ */
+function FilterOverlay({
+  videoRef,
+  runtime,
+  mirrored,
+  style,
+}: {
+  videoRef: RefObject<HTMLVideoElement | null>
+  runtime: RefObject<FilterRuntime>
+  mirrored: boolean
+  style: CSSProperties
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const mirroredRef = useRef(mirrored)
+  mirroredRef.current = mirrored
+
+  useEffect(() => {
+    let frame = 0
+    let last = performance.now()
+    let lastDetect = 0
+    let lostAt = 0
+    const tick = (now: number) => {
+      frame = requestAnimationFrame(tick)
+      const canvas = canvasRef.current
+      const video = videoRef.current
+      const rt = runtime.current
+      if (!canvas || !video || !rt) return
+      const dt = Math.min(0.1, (now - last) / 1000)
+      last = now
+
+      if (rt.id === 'snow') stepSnow(rt.snow, dt)
+      if (filterDef(rt.id).usesFace && video.readyState >= 2 && now - lastDetect > 40) {
+        lastDetect = now
+        try {
+          const found = detectFaces(video)
+          if (found.length) {
+            rt.faces = smoothFaces(rt.faces, found)
+            lostAt = 0
+          } else if (rt.faces.length) {
+            // Keep stickers through a missed frame or two; drop them once the face is really gone.
+            lostAt ||= now
+            if (now - lostAt > 300) rt.faces = []
+          }
+        } catch (err) {
+          console.error(err)
+        }
+      }
+
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      const w = Math.round(canvas.clientWidth * dpr)
+      const h = Math.round(canvas.clientHeight * dpr)
+      if (!w || !h) return
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w
+        canvas.height = h
+      }
+      const ctx = canvas.getContext('2d')!
+      ctx.clearRect(0, 0, w, h)
+      drawFilter(ctx, rt, { width: video.videoWidth, height: video.videoHeight }, w, h, mirroredRef.current)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [videoRef, runtime])
+
+  return <canvas ref={canvasRef} className="pointer-events-none absolute" style={style} aria-hidden />
 }
 
 /** Places an element exactly over a photo window, in % of the frame. */
@@ -126,6 +201,8 @@ export function PhotoStrip({
   editSlot,
   onReframe,
   onEdit,
+  filter,
+  filterRuntime,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<Gesture | null>(null)
@@ -330,6 +407,10 @@ export function PhotoStrip({
         disablePictureInPicture
         aria-hidden
       />
+
+      {showVideo && filter !== 'none' && (
+        <FilterOverlay videoRef={videoRef} runtime={filterRuntime} mirrored={mirrored} style={slotBox(videoSlot)} />
+      )}
 
       {activeSlot !== null && cameraStatus === 'starting' && (
         <div className="absolute flex items-center justify-center bg-black/5" style={slotBox(FRAME.slots[activeSlot])}>

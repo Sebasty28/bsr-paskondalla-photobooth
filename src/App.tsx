@@ -1,5 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { ControlPanel, StatusBar } from './components/Controls'
+import { FilterSheet } from './components/FilterSheet'
 import { InAppBanner } from './components/InAppBanner'
 import { PhotoStrip } from './components/PhotoStrip'
 import { ROTATE_HINT_QUERY, RotateHint } from './components/RotateHint'
@@ -26,6 +27,12 @@ export default function App() {
     booth.phase === 'idle' ? booth.editSlot : cameraCloseUp ? booth.activeSlot : null,
   )
   const { cancel } = booth
+  const [filtersOpen, setFiltersOpen] = useState(false)
+
+  // The filter sheet belongs to "camera on, waiting for Start"; close it once shooting starts or the camera stops.
+  useEffect(() => {
+    if (booth.phase !== 'ready') setFiltersOpen(false)
+  }, [booth.phase])
 
   const zoomTransition = (...props: string[]) =>
     layout.animate && !reducedMotion
@@ -98,6 +105,8 @@ export default function App() {
                     editSlot={booth.phase === 'idle' ? booth.editSlot : null}
                     onReframe={booth.phase === 'idle' ? booth.reframe : undefined}
                     onEdit={booth.phase === 'idle' ? booth.editPhoto : undefined}
+                    filter={booth.filter}
+                    filterRuntime={booth.filterRuntime}
                   />
                 </div>
               </div>
@@ -111,7 +120,7 @@ export default function App() {
                 transition: zoomTransition('width', 'height'),
               }}
             >
-              <ControlPanel booth={booth} mode={layout.mode} />
+              <ControlPanel booth={booth} mode={layout.mode} onOpenFilters={() => setFiltersOpen(true)} />
             </div>
           </section>
 
@@ -136,6 +145,8 @@ export default function App() {
           />
         </div>
       )}
+
+      {filtersOpen && <FilterSheet booth={booth} onClose={() => setFiltersOpen(false)} />}
 
       <RotateHint />
 
