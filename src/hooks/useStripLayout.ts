@@ -7,6 +7,8 @@ export const PANEL_HEIGHT = 92
 export const PANEL_WIDTH = 300
 /** Space between the photostrip card and the button card. */
 export const PANEL_GAP = 10
+/** On phones the button card may be wider than the strip (room for its labels), up to this. */
+export const PANEL_MAX_WIDTH = 400
 /** "Start over / 2 of 3" row under the card on phones, and the gap above it. */
 export const STATUS_HEIGHT = 32
 export const STATUS_GAP = 8
@@ -106,6 +108,8 @@ export function useStripLayout(focusSlot: number | null) {
 
   const stripBoxW = clipW + 2 * padding
   const stripBoxH = clipH + 2 * padding
+  // Stacked: the button card spans the screen (up to PANEL_MAX_WIDTH), never narrower than the strip.
+  const stackedPanelW = Math.max(stripBoxW, Math.min(space.w, PANEL_MAX_WIDTH))
 
   return {
     ref,
@@ -114,10 +118,10 @@ export function useStripLayout(focusSlot: number | null) {
     animate,
     padding,
     /** Both cards together: the strip card plus the button card, with the gap between. */
-    groupWidth: mode === 'side' ? stripBoxW + PANEL_GAP + PANEL_WIDTH : stripBoxW,
+    groupWidth: mode === 'side' ? stripBoxW + PANEL_GAP + PANEL_WIDTH : stackedPanelW,
     groupHeight: mode === 'side' ? stripBoxH : stripBoxH + PANEL_GAP + PANEL_HEIGHT,
     /** The button card. */
-    panelWidth: mode === 'side' ? PANEL_WIDTH : stripBoxW,
+    panelWidth: mode === 'side' ? PANEL_WIDTH : stackedPanelW,
     panelHeight: mode === 'side' ? stripBoxH : PANEL_HEIGHT,
     // Outer corner = inner corner + border, so the white border is even all the way round.
     cardRadius: clipRadius + padding,

@@ -66,7 +66,7 @@ export default function App() {
         <div className="absolute inset-0 flex flex-col items-center justify-center" style={{ gap: STATUS_GAP }}>
           <section
             aria-label="Photobooth"
-            className={`flex shrink-0 ${layout.mode === 'side' ? 'flex-row' : 'flex-col'}`}
+            className={`flex shrink-0 ${layout.mode === 'side' ? 'flex-row' : 'flex-col items-center'}`}
             style={{
               width: layout.groupWidth,
               height: layout.groupHeight,
